@@ -1,0 +1,314 @@
+{
+ "updated": "2026-12-03",
+ "release": "Hugging Face, non-commercial license; one shared tool set for every model, plus a generic `escalate` tool whose target the user configures",
+ "tiers": [
+  {
+   "flipper": "4 GB (base model, sold after the campaign)",
+   "default": "LFM3-1.7B (CPU); Gemma 4 E2B GGUF ~4-bit (CPU, mmap) as an option if measurement confirms it fits",
+   "bigger": "user-configured escalate",
+   "ram": "~1.5 GB at 16K context"
+  },
+  {
+   "flipper": "8 GB",
+   "default": "user's choice: Granite 4.1 3B or LFM2.5-1.2B (NPU), or Gemma 4 E2B Q8_0 (CPU, 5.38 GB peak @32K)",
+   "bigger": "Gemma 4 E4B QAT (CPU, q4_0), swapped in on escalate (one model at a time, like the 16 GB)",
+   "ram": "NPU default ~1-3 GB; E4B ~6 GB peak at 32K (being measured)"
+  },
+  {
+   "flipper": "16 GB + 128 GB UFS",
+   "default": "user's choice on the NPU (RKLLM): Gemma 4 E2B (faster, 7.3 GB file) or Gemma 4 E4B (smarter, ~10.5 GB file est.)",
+   "bigger": "user's choice (CPU): Inkling 2 Mini, or Gemma 4 26B A4B if the base eval and RAM measurement pass; or any configured target",
+   "ram": "E2B ~8 GB / E4B ~11.5 GB est. in use; Inkling ~13.2 GB peak when swapped in (one model at a time)"
+  }
+ ],
+ "models": [
+  {
+   "name": "Gemma 4 E2B",
+   "role": "Default assistant on 8 GB and 16 GB Flipper Ones",
+   "maker": "Google (US)",
+   "released": "2026-03-02",
+   "license": "Apache 2.0",
+   "size": "5.12B total: 1.84B transformer + 2.8B embedding/per-layer-embedding tables (lookups)",
+   "runtime": "16 GB: NPU via RKLLM w4a16 (7.3 GB file, embeddings kept fp16 by RKLLM). 8 GB: CPU via llama.cpp Q8_0 (4.96 GB; Q4_K_M 3.41 GB)",
+   "context": "16K on the NPU (RKLLM 1.3.1 cap); KV cache <=1 GB",
+   "finetune": "LoRA r32 on text attention + MLP; thinking not used; merged, then converted to RKLLM and GGUF",
+   "status": "Base downloaded; RKLLM export pipeline verified; fine-tune waits for the training data",
+   "open": "NPU on 8 GB / 4 GB: RKLLM 1.3.1 crashes (segfault) when exporting E2B without the embedding tables (tested 2026-12-02); blocked until a newer rkllm-toolkit"
+  },
+  {
+   "name": "Inkling 2 Mini",
+   "role": "Escalation model on the 16 GB Flipper One; also the data-generation teacher",
+   "maker": "Thinking Machines Lab (US)",
+   "released": "2026-11-20",
+   "license": "Apache 2.0 + acceptable-use policy",
+   "size": "26.4B mixture of experts, 3.4B active (128 experts, 8 per token); blocks 6-17 run 3x per token",
+   "runtime": "CPU via llama.cpp; custom quantization with weights <= 12.3 GB (Unsloth UD-IQ3_XXS 11.66 GB is the reference)",
+   "context": "64K, KV cache K q8_0 / V q4_0 (measured peak 13.22 GB with IQ3_XXS); system+tools prefix cached on disk",
+   "finetune": "LoRA on attention only, experts frozen; merged back into the original NVFP4 checkpoint, then GGUF + imatrix + quantization",
+   "status": "v0.1: Unsloth UD-IQ3_XXS mirrored unmodified (won the quant comparison: KLD 0.036 vs ours 0.041+); fine-tune in v0.2",
+   "open": "Final quant recipe (A/B/D1b/D2/D3, then expert pruning); KV 4-bit keys need a long-context quality check; train on reasoning traces?"
+  },
+  {
+   "name": "LFM3-1.7B",
+   "role": "Default assistant on the 4 GB Flipper One",
+   "maker": "Liquid AI (Boston, US)",
+   "released": "2026-10-23",
+   "license": "LFM Open License v1.0 (non-commercial fine; commercial restricted above $10M revenue)",
+   "size": "1.73B hybrid: 13 conv + 5 sliding-window + 6 full-attention layers",
+   "runtime": "CPU via llama.cpp Q4_K_M (1.1 GB); NPU later if RKLLM adds the architecture",
+   "context": "16K+ (tiny KV cache: only 6 full-attention layers)",
+   "finetune": "LoRA r32 on attention, conv projections and MLP; thinking off",
+   "status": "Chosen over Gemma 3 1B (which never called tools in the base eval); weights downloaded; trainer config ready",
+   "open": "Prefix caching for its 2.8K-token tool schemas on CPU"
+  },
+  {
+   "name": "Gemma 4 E4B",
+   "role": "8 GB escalate target (CPU) + 16 GB NPU default option (user, 2026-12-02)",
+   "maker": "Google (US)",
+   "released": "2026-03-02",
+   "license": "Apache 2.0",
+   "size": "8.0B total",
+   "runtime": "GGUF q4_0 (CPU); RKLLM w4a16 RK3576 + RK3588 (~10.5 GB est.: embeddings/PLE fp16)",
+   "context": "-",
+   "finetune": "Separate fine-tune if chosen (~1.6x E2B cost)",
+   "status": "QAT q4_0 being measured (npu8eval); fine-tune in v0.2",
+   "open": "Adopt only if clearly better than E2B Q8_0 at the same memory"
+  },
+  {
+   "name": "IBM Granite 4.1 3B",
+   "role": "8 GB NPU default (option A)",
+   "maker": "IBM (US)",
+   "released": "2026-04-06",
+   "license": "Apache 2.0",
+   "runtime": "RKLLM w4a16 for RK3576 + RK3588 after folding Granite's 4 multipliers into the weights (Llama architecture); GGUF for CPU",
+   "status": "base eval running (npu8eval); fine-tune in v0.2"
+  },
+  {
+   "name": "Liquid LFM2.5-1.2B-Instruct",
+   "role": "8 GB NPU default (option B, smaller/faster)",
+   "maker": "Liquid AI (US)",
+   "released": "2026-01-06",
+   "license": "LFM Open License v1.0",
+   "runtime": "RKLLM w4a16 (Lfm2 natively supported) for RK3576 + RK3588; GGUF for CPU",
+   "status": "base eval running (npu8eval); fine-tune in v0.2"
+  },
+  {
+   "name": "NVIDIA Nemotron Labs Dory 1.0 4B",
+   "role": "Candidate CPU escalation model on 8 GB (option next to Gemma 4 E4B) and 4 GB if it fits",
+   "maker": "NVIDIA (US)",
+   "released": "2026-10-16",
+   "license": "OpenMDW-1.1",
+   "runtime": "CPU only (llama.cpp with Dory support, upstream PR pending; no RKLLM). NVIDIA GGUF Q5_K_M 3.67 GB; 4 GB needs ~3-bit",
+   "status": "To measure: quant ladder peak RAM @8K/16K, KLD, speed; then fine-tune"
+  },
+  {
+   "name": "Gemma 4 26B A4B",
+   "role": "Candidate second escalation option on the 16 GB Flipper One (user's choice next to Inkling 2 Mini); same base family as MedGemma 2's 26B MoE",
+   "maker": "Google (US)",
+   "released": "2026 (Gemma 4 family)",
+   "license": "Apache 2.0 (not gated)",
+   "size": "26B mixture of experts, ~4B active per token",
+   "runtime": "CPU via llama.cpp. Unsloth UD-IQ3_XXS 11.42 GB (same class as Inkling's 11.66 GB); UD-IQ2_M 10.01 GB as a fallback. QAT UD-Q4_K_XL is 14.25 GB: too big for 16 GB with Kali + KV cache. A 0.25 GB MTP draft head exists (speculative decoding: CPU speed-up to test)",
+   "context": "to be measured (target 32-64K like Inkling)",
+   "finetune": "Same approach as Inkling: LoRA on attention, experts frozen; needs the bf16 checkpoint (51.6 GB download, disk is tight: decide what to delete first)",
+   "status": "UD-IQ3_XXS downloading (2026-12-03) for the RAM measurement and a base eval vs Inkling",
+   "open": "Ship it only if the base eval is competitive with Inkling on our tool eval; fine-tune timing (with Inkling in v0.2, or v0.1 if time allows); RKLLM can't run a 26B MoE in 16 GB, so CPU only"
+  }
+ ],
+ "shared": [
+  [
+   "Tools",
+   "23: web_search, fetch_url, linux_command, kali_tool, tool_help, knowledge, net_info, wifi_scan, ble_scan, GPIO/UART/I2C/SPI/CAN, modules_info, cellular, gnss, sdr, lora, send_to_flipper_zero, escalate"
+  ],
+  [
+   "Knowledge base",
+   "SQLite FTS5 (668 MB): Kali man pages, tldr, NVD CVEs, Flipper One/Zero docs, Flipper Devices code; Flipper docs and unlicensed repos are local-only (built on the device)"
+  ],
+  [
+   "Safety",
+   "Hazardous actions confirmed in the runtime UI (user_denied result); loop guard stops repeated-output loops"
+  ],
+  [
+   "Training data",
+   "Teacher-generated tool conversations (real lab commands, real knowledge searches), KaliBench, Stack Exchange, security Q&A, function-calling sets, general chat"
+  ]
+ ],
+ "training_plan": {
+  "approach": "Iterative rounds. Each round retrains every model from its base weights on ALL data so far (not continued training on only the new data, which drifts and forgets). The eval decides what to generate next.",
+  "round": [
+   "Train Gemma 4 E2B, LFM3-1.7B and Inkling 2 Mini (LoRA) on the full mix: all generated samples + KaliBench, Stack Exchange, security Q&A, function-calling sets, general chat",
+   "Evaluate on a fresh eval round (KaliBench test, tool scenarios, teacher-judged answers) plus per-model error analysis",
+   "Generate 500-1,500 targeted samples for the weaknesses found (from round 2: teacher-corrected versions of prompts the fine-tuned model got wrong)",
+   "Fold the eval round into training (no frozen core) and repeat"
+  ],
+  "rounds": "2-4 rounds, until gains level off; July 2027 ship date leaves room for this plus device testing",
+  "gpu_schedule": "Training and the teacher cannot share the GPU (Inkling ~53 GB + teacher ~33 GB): generate -> stop teacher -> train -> eval -> generate",
+  "order": "Gemma first (default on 8 GB and 16 GB, fastest feedback), then LFM3, then Inkling (possibly every other round)",
+  "estimates": "Per round, rough until measured: Gemma ~half a day, LFM3 a few hours, Inkling ~1-3 days",
+  "before_round_1": [
+   "genfull reaches 3,000 (user decision 2026-12-02: wait for it)",
+   "Mix builder written (agent) and re-run on the final genfull",
+   "Smoke-test each model's training config"
+  ],
+  "later_options": [
+   "Long-context set (24-32K tokens) for the CPU models with bigger runtime contexts (E4B, Dory, Inkling), with chunked loss for Gemma's 262K vocabulary: only if evals show long multi-step failures (v0.1 trains everything at 16K; covers 97.5% of generated conversations)"
+  ]
+ },
+ "release_plan": {
+  "summary": "Release all models as v0.1 (rough target: this week, not a deadline), then iterate in public until the models are good (past July is fine).",
+  "v0.1": [
+   [
+    "Gemma 4 E2B",
+    "fine-tuned on the generated samples available (~1,000-2,000); RKLLM (NPU, 16 GB) + GGUF Q8_0 (CPU, 8 GB)"
+   ],
+   [
+    "LFM3-1.7B",
+    "fine-tuned on the same data; GGUF (CPU, 4 GB)"
+   ],
+   [
+    "Inkling 2 Mini",
+    "stock weights with our custom quantization (quantsearch winner); fine-tuned in v0.2"
+   ],
+   [
+    "Also shipped",
+    "tool schemas + system prompt, shell_tools, knowledge tool + database build script (Flipper docs built on-device), loop guard"
+   ],
+   [
+    "Model cards",
+    "non-commercial license, upstream attribution (Gemma terms, LFM Open License, Inkling AUP, CC BY / BY-SA sources), honest evals, known limits: hardware/module/Flipper Zero tools trained on simulated outputs until the device ships"
+   ],
+   [
+    "Not in v0.1",
+    "the dataset (needs license filtering)"
+   ]
+  ],
+  "week": [
+   "Wed night: genfull runs at full speed (CPU kept free); mix builder written by a fresh-context agent; base weights downloaded; Granite -> Llama conversion verified",
+   "Thu: genfull reaches 3,000 (~morning) -> rebuild the SFT mix -> stop teacher -> smoke test each model -> train E2B, LFM3, LFM2.5, Granite, E4B back to back (~25 h GPU); base evals on CPU meanwhile",
+   "Fri-Sat: finish training, eval each fine-tune vs its base (ship only if better), exports: GGUF for all, RKLLM RK3576 + RK3588 for E2B / Granite / LFM2.5",
+   "Sat-Sun: cards with real evals, user review, then Hugging Face upload",
+   "Then: v0.2 (fine-tuned Inkling, targeted rounds, device testing)"
+  ],
+  "repos": {
+   "license": "CC BY-NC 4.0 (+ upstream terms)",
+   "Gemma 4 E2B": "https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b",
+   "LFM3-1.7B": "https://huggingface.co/espressocheese/flipper-one-assistant-lfm3-1.7b",
+   "Inkling 2 Mini (GGUF)": "https://huggingface.co/espressocheese/flipper-one-assistant-inkling-2-mini-gguf",
+   "data backup (private)": "https://huggingface.co/datasets/espressocheese/flipper-one-assistant-data",
+   "Granite 4.1 3B": "https://huggingface.co/espressocheese/flipper-one-assistant-granite-4.1-3b",
+   "LFM2.5-1.2B": "https://huggingface.co/espressocheese/flipper-one-assistant-lfm2.5-1.2b",
+   "Gemma 4 E4B": "https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e4b",
+   "Collection": "https://huggingface.co/collections/espressocheese/flipper-one-assistant-6b10e0f9d6be6ba9e1f2fcdd"
+  }
+ },
+ "v0_2_features": [
+  {
+   "name": "SDR explorer",
+   "decided": "2026-12-02",
+   "summary": "On-device program (sweep full SDR range read from the hardware, learn noise floor, flag carriers/bursts/beacons, identify by band plan + bandwidth/burst pattern, decode with matching open decoders: Morse/CW (multimon-ng or built-in tone decoder), ADS-B dump1090, AIS-catcher, APRS direwolf/multimon-ng, ISM rtl_433, FM RDS redsea, NOAA APT, ACARS) + async tool sdr_explore (start/status/stop) returning structured events the model explains. Public/broadcast content only; private comms (pagers, cellular, cordless) reported as present, not decoded (ECPA). No transmit. No direction finding: location only from decoded content (ADS-B/AIS/APRS).",
+   "hardware": "Official Flipper One SDR module (preliminary, not final): 24-1700 MHz, 10 MHz bandwidth, USB device mounted on top; ships July 2027. HF Morse (<24 MHz) out of range; VHF/UHF CW repeater IDs and beacons in range. Real recordings: an RTL-SDR dongle (24-1766 MHz) is a cheap stand-in if the user gets one; otherwise simulate from real decoder output formats."
+  },
+  {
+   "name": "SDR mentor: artifact vs real signal",
+   "decided": "2026-12-02 (community idea)",
+   "summary": "Extends the SDR explorer + teach mode: knowledge set on SDR-made artifacts (DC spike, images, harmonics, overload/intermod, USB/switching-supply noise) vs real interference, with checks (change gain, shift center frequency, disconnect antenna) and explanations."
+  },
+  {
+   "name": "LoRa mesh analysis",
+   "decided": "2026-12-02 (community idea)",
+   "summary": "lora tool output gains RSSI/SNR, hops, relay node, node positions (Meshtastic). Model computes distances from shared GPS positions (haversine), explains mesh health and relay paths; RSSI-only distance is rough."
+  },
+  {
+   "name": "Geotag + orientation",
+   "decided": "2026-12-02 (community idea)",
+   "summary": "No built-in GPS/IMU per Flipper One docs. GPS via gnss tool (GNSS-capable M.2 modem/satellite module or USB GPS); heading via an I2C compass/IMU breakout on the GPIO header (i2c_transfer). Tag SDR/LoRa/Wi-Fi observations with position + heading; 'rotate and log RSSI' gives the strongest direction (DF with a directional antenna)."
+  },
+  {
+   "name": "Offline/batch analysis",
+   "decided": "2026-12-02 (community idea)",
+   "summary": "Runtime queue of analysis jobs (captures, logs) processed on-device while charging/idle; model reads the finished job report and summarizes. Mostly runtime work + a few training samples."
+  },
+  {
+   "name": "log_review generator category (v0.1 candidate)",
+   "decided": "2026-12-02 (community idea)",
+   "summary": "Review saved pcaps / Wi-Fi + BLE scan histories with existing tools (tshark, linux_command) and flag deauth floods, evil twins/rogue APs, new devices, ARP spoofing, unusual ports; suggest follow-ups. ~300 samples, could run with the coding category."
+  }
+ ],
+ "eval_plan": {
+  "principle": "Every reported score sits next to the untouched base model's score on the same run settings (what Google does for MedGemma 2 vs Gemma 4). A fine-tune ships only if it beats its base on our evals and doesn't regress on general ones.",
+  "suites": [
+   "KaliBench test split (natural language -> command): executable match, flag F1, exact match",
+   "Tool eval: held-out generated round (data/eval), first action vs teacher, schema validity, per category; Laguna S 2.1 grades final answers",
+   "General regression checks (to add): instruction following (google/IFEval, Apache-2.0) and general knowledge (MMLU subset, MIT), base vs fine-tune; plus a held-out smoltalk chat sample judged by Laguna",
+   "Coding eval (execution-checked), once the coding data is in"
+  ],
+  "settings": [
+   "Gemma models: also run with Google's recommended sampling (eval_harness.py --sampling gemma: temperature 1.0, top_p 0.95, top_k 64), 3 runs averaged, so numbers compare with Google's model cards; greedy runs stay the default for quick checks",
+   "The judge always runs greedy",
+   "Thinking: E4B (and the 26B) evaluated with thinking off as trained; a thinking-on variant is a later experiment (needs reasoning-trace training)"
+  ],
+  "base_runs": "scripts/compare_8gb_npu.sh runs the base models on the CPU while the GPU trains"
+ },
+ "pipeline": [
+  {
+   "step": "Ham radio explanations (learn mode)",
+   "model": "Inkling (teacher)",
+   "status": "done",
+   "note": "teacher explains exam answers, checked against the official key; then queued after qashort"
+  },
+  {
+   "step": "Switch teacher: stop Inkling, start Laguna S 2.1 (3 slots x 64K, simulator thinking off)",
+   "model": "GPU",
+   "status": "ready",
+   "note": "after the Inkling jobs above"
+  },
+  {
+   "step": "Validate all generated conversations + teach rewrites",
+   "model": "Laguna S 2.1",
+   "status": "ready (validate_samples.py)",
+   "note": "fails dropped; unsure re-checked"
+  },
+  {
+   "step": "Coding + log-review samples (~600-800 + ~300, executed in the lab)",
+   "model": "Laguna S 2.1",
+   "status": "generator categories to write",
+   "note": "plus BigCode self-oss-instruct loader (~1,000)"
+  },
+  {
+   "step": "Coding loaders in the mix builder",
+   "model": "CPU",
+   "status": "to write",
+   "note": "ham records done 2026-12-03 (result 700, learn 700 once hamexplain runs, lookup 150; 10% held out)"
+  },
+  {
+   "step": "Rebuild the SFT mix",
+   "model": "CPU",
+   "status": "ready (build_sft_mix.py)",
+   "note": "after all data above"
+  },
+  {
+   "step": "Smoke-test each model's training config",
+   "model": "GPU",
+   "status": "ready",
+   "note": "watch Gemma's 262K-vocab logits memory at 16K"
+  },
+  {
+   "step": "Train E2B, LFM3, LFM2.5, Granite, E4B, Dory (LoRA)",
+   "model": "GPU",
+   "status": "Dory needs a training config",
+   "note": "base-model evals run on the CPU meanwhile (compare_8gb_npu.sh, incl. Gemma 4 26B)"
+  },
+  {
+   "step": "Eval vs base models (Gemma sampling, 3 runs), regression checks",
+   "model": "CPU/GPU",
+   "status": "IFEval/MMLU checks to add",
+   "note": "ship a fine-tune only if it beats its base"
+  },
+  {
+   "step": "Exports: GGUF for all; RKLLM for RK3576 + RK3588",
+   "model": "CPU",
+   "status": "ready",
+   "note": "then card updates and your review before upload"
+  }
+ ]
+}

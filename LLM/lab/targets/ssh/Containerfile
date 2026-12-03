@@ -1,0 +1,6 @@
+FROM docker.io/library/alpine:3.20
+RUN apk add --no-cache openssh && ssh-keygen -A && adduser -D -s /bin/sh labuser && \
+    echo 'labuser:Summer2024!' | chpasswd && \
+    sed -i 's/^#*PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config && \
+    echo 'Banner /etc/issue.net' >> /etc/ssh/sshd_config && echo 'Lab Corp - authorized use only' > /etc/issue.net
+CMD ["/usr/sbin/sshd", "-D", "-e"]

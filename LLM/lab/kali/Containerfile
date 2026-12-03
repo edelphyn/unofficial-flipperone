@@ -1,0 +1,14 @@
+# Kali image for generating real tool outputs. Built with internet access, then run only on
+# the internal lab network.
+FROM docker.io/kalilinux/kali-rolling:latest
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      nmap masscan tcpdump tshark binwalk file binutils dnsutils whois curl wget openssl \
+      sslscan whatweb nikto gobuster ffuf dirb smbclient enum4linux-ng netcat-openbsd \
+      hydra arp-scan netdiscover hping3 mosquitto-clients redis-tools ftp openssh-client \
+      iproute2 iputils-ping traceroute iw wireless-tools can-utils i2c-tools jq python3 \
+      man-db manpages less procps psmisc lsof strace ltrace gdb xxd squashfs-tools \
+      p7zip-full unzip ca-certificates exploitdb \
+    && rm -rf /var/lib/apt/lists/*
+RUN mandb -q || true
+WORKDIR /root

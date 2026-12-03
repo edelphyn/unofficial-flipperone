@@ -1,0 +1,4 @@
+FROM docker.io/library/alpine:3.20
+RUN apk add --no-cache vsftpd && mkdir -p /var/ftp/pub && echo 'firmware v1.2 release notes' > /var/ftp/pub/README.txt && \
+    printf 'listen=YES\nanonymous_enable=YES\nanon_root=/var/ftp\nlocal_enable=NO\nseccomp_sandbox=NO\nftpd_banner=Lab Corp FTP (vsFTPd)\npasv_min_port=30000\npasv_max_port=30010\n' > /etc/vsftpd/vsftpd.conf
+CMD ["vsftpd", "/etc/vsftpd/vsftpd.conf"]

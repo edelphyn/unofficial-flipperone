@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""LoRA SFT for the Flipper One models (Gemma 4 E2B/E4B, LFM3, LFM2.5, Granite 4.1, Inkling 2 Mini) on the Z13 (ROCm).
+
+Input: data/sft/<model>.jsonl, one conversation per line:
+  {"messages": [...OpenAI format...], "tools": [...] | null, "reasoning": [...] | null, "source": ".."}
+
+Loss is computed on assistant turns only. Masks come from rendering the conversation turn by
+turn with the model's own chat template (both templates are prefix-stable: checked at startup
+on a sample, and every example is checked again while tokenizing).
+
+LoRA targets:
+  gemma   - text decoder attention (q/k/v/o) + MLP (gate/up/down); audio/vision frozen.
+  inkling - text attention q/k/v/o (.linear) + attention output gate; the 128 MoE experts,
+            router and vision tower stay frozen (weights are merged back into the original
+            NVFP4 checkpoint for GGUF export by merge_inkling.py).
+
+Usage:
+  envs/train/bin/python scripts/train_sft.py --model gemma   [--max-steps 20] [--resume]
+  envs/train/bin/python scripts/train_sft.py --model inkling [--with-reasoning]
+"""
+import argparse
+import glob
+import json
+import math
+import os
+import random
+import signal
+import time
+from pathlib import Path
+
+import torch
+from peft import LoraConfig, get_peft_model
+from transformers import (AutoModelForCausalLM, AutoModelForImageTextToText, AutoTokenizer,
+                          Trainer, TrainerCallback, TrainingArguments)
+
+ROOT = Path(__file__).resolve().parent.parent
+CFG = {
+    "gemma": dict(
+        base=ROOT / "models/gemma-4-E2B-it", loader=AutoModelForCausalLM,
+        targets=r"model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
+    "lfm3": dict(  # 4 GB tier, CPU on device; trained with thinking off
+        base=ROOT / "models/lfm3-1.7b", loader=AutoModelForCausalLM,
+        targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o|gate)_proj|conv\.(in|out)_proj|feed_forward\.w[123])",
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2,
+        template_kwargs={"enable_thinking": False}),
+    "e4b": dict(  # 8 GB escalate target (CPU, GGUF q4_0); same architecture as gemma (E2B)
+        base=ROOT / "models/gemma-4-E4B-it", loader=AutoModelForCausalLM,
+        targets=r"model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
+    "granite": dict(  # 8 GB NPU option A; trained as Granite, folded to Llama for RKLLM afterwards
+        base=ROOT / "models/granite-4.1-3b", loader=AutoModelForCausalLM,
+        targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
+    "lfm25": dict(  # 8 GB NPU option B (Lfm2 architecture, native in RKLLM)
+        base=ROOT / "models/lfm2.5-1.2b", loader=AutoModelForCausalLM,
+        targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|out)_proj|conv\.(in|out)_proj|feed_forward\.w[123])",
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
+    "inkling": dict(
+        base=ROOT / "models/inkling-2-mini-bf16", loader=AutoModelForImageTextToText,
+        targets=r"model\.language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|o_proj)\.(linear|gate_proj)",
+        r=32, alpha=64, lr=5e-5, max_len=8192, batch_tokens=16384, epochs=1),
+}
+
+
+TEMPLATE_KW = {}  # per-model chat template options, set in main()
+INKLING_LIKE = set()  # template option names the current model understands (reasoning_effort)
+
+
+def render(tok, msgs, tools, gen_prompt, effort=None):
+    kw = dict(TEMPLATE_KW)
+    if effort is not None:
+        kw["reasoning_effort"] = effort
+    return tok.apply_chat_template(msgs, tools=tools or None, tokenize=False,
+                                   add_generation_prompt=gen_prompt, **kw)
+
+
+def encode(tok, rec, max_len, with_reasoning, stats=None):
+    """Token ids + labels (-100 outside assistant turns). Returns None if unusable.
+
+    Gemma's template moves narration that accompanies a tool call once a tool response
+    follows, so if a conversation isn't prefix-stable it is retried with that narration
+    dropped (the tool call itself is what the model must learn)."""
+    e = _encode(tok, rec, max_len, with_reasoning, strip_call_text=False)
+    if e == "unstable":
+        e = _encode(tok, rec, max_len, with_reasoning, strip_call_text=True)
+        if stats is not None and isinstance(e, dict):
+            stats["stripped_call_text"] = stats.get("stripped_call_text", 0) + 1
+    return e if isinstance(e, dict) else None
+
+
+def _encode(tok, rec, max_len, with_reasoning, strip_call_text):
+    msgs = [dict(m) for m in rec["messages"]]
+    # Inkling's template states a thinking-effort level in every prompt. It must match the
+    # sample: "none" when reasoning traces are left out, else the effort they were made with.
+    effort = None if "reasoning_effort" not in INKLING_LIKE else \
+        ((rec.get("reasoning_effort") or "medium") if (with_reasoning and rec.get("reasoning")) else "none")
+    if strip_call_text:
+        for m in msgs:
+            if m["role"] == "assistant" and m.get("tool_calls"):
+                m["content"] = ""
+    tools = rec.get("tools")
+    if with_reasoning and rec.get("reasoning"):
+        traces = iter(rec["reasoning"])
+        for m in msgs:
+            if m["role"] == "assistant":
+                r = next(traces, "")
+                if r:
+                    m["reasoning_content"] = r
+    pieces, prev = [], ""
+    for i, m in enumerate(msgs):
+        if m["role"] != "assistant":
+            continue
+        prefix = render(tok, msgs[:i], tools, True, effort)
+        upto = render(tok, msgs[:i + 1], tools, False, effort)
+        if not prefix.startswith(prev) or not upto.startswith(prefix):
+            return "unstable"
+        pieces.append((prefix[len(prev):], False))
+        pieces.append((upto[len(prefix):], True))
+        prev = upto
+    if not pieces:
+        return None
+    ids, labels = [], []
+    for text, train in pieces:
+        t = tok(text, add_special_tokens=False)["input_ids"]
+        ids += t
+        labels += t if train else [-100] * len(t)
+    if len(ids) > max_len or not any(x != -100 for x in labels):
+        return None
+    return {"input_ids": ids, "labels": labels}
+
+
+class TokenBudgetCollator:
+    def __init__(self, pad_id):
+        self.pad = pad_id
+
+    def __call__(self, batch):
+        n = max(len(b["input_ids"]) for b in batch)
+        ids = torch.full((len(batch), n), self.pad)
+        lab = torch.full((len(batch), n), -100)
+        att = torch.zeros((len(batch), n), dtype=torch.long)
+        for i, b in enumerate(batch):
+            L = len(b["input_ids"])
+            ids[i, :L] = torch.tensor(b["input_ids"])
+            lab[i, :L] = torch.tensor(b["labels"])
+            att[i, :L] = 1
+        return {"input_ids": ids, "labels": lab, "attention_mask": att}
+
+
+# --- Resilience: graceful stop, timed checkpoints, battery guard, status file ----------------
+STOP = {"requested": False, "why": None}
+
+
+def _request_stop(signum, _frame):
+    STOP.update(requested=True, why=signal.Signals(signum).name)
+    print(f"[train] {STOP['why']} received: will checkpoint after this step and exit", flush=True)
+
+
+def on_battery_low(threshold=25):
+    try:
+        ac = [Path(p).read_text().strip() for p in glob.glob("/sys/class/power_supply/AC*/online")]
+        if any(v == "1" for v in ac):
+            return False
+        for bat in glob.glob("/sys/class/power_supply/BAT*"):
+            status = Path(bat, "status").read_text().strip()
+            cap = int(Path(bat, "capacity").read_text().strip())
+            if status == "Discharging" and cap <= threshold:
+                return True
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+class Resilience(TrainerCallback):
+    def __init__(self, out, ckpt_minutes, battery_pct):
+        self.out, self.every, self.battery_pct = out, ckpt_minutes * 60, battery_pct
+        self.last_save = time.time()
+        self.t0 = time.time()
+
+    def _status(self, state, phase):
+        done = state.global_step / max(1, state.max_steps)
+        el = time.time() - self.t0
+        last = next((h for h in reversed(state.log_history) if "loss" in h), {})
+        (self.out / "status.json").write_text(json.dumps({
+            "phase": phase, "step": state.global_step, "max_steps": state.max_steps,
+            "progress": round(done, 4), "epoch": round(state.epoch or 0, 3),
+            "loss": last.get("loss"), "eval_loss": next((h["eval_loss"] for h in reversed(
+                state.log_history) if "eval_loss" in h), None),
+            "elapsed_h": round(el / 3600, 2), "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "stop_reason": STOP["why"]}, indent=1))
+
+    def on_step_end(self, args, state, control, **kw):
+        if on_battery_low(self.battery_pct) and not STOP["requested"]:
+            STOP.update(requested=True, why="battery_low")
+            print("[train] on battery below threshold: checkpointing and stopping", flush=True)
+        if time.time() - self.last_save > self.every:
+            control.should_save = True
+        if STOP["requested"]:
+            control.should_save = True
+            control.should_training_stop = True
+        if state.global_step % 5 == 0:
+            self._status(state, "stopping" if STOP["requested"] else "training")
+        return control
+
+    def on_log(self, args, state, control, logs=None, **kw):
+        """Full metric history for the dashboard: one JSON line per log/eval event."""
+        if not logs:
+            return
+        now = time.time()
+        rec = {"t": round(now, 1), "step": state.global_step, "epoch": round(state.epoch or 0, 4),
+               **{k: v for k, v in logs.items() if isinstance(v, (int, float))}}
+        # throughput since the previous log line (tokens actually trained on, from the trainer)
+        ntok = state.num_input_tokens_seen or 0
+        if getattr(self, "_last", None) and ntok:
+            dt = now - self._last[0]
+            if dt > 0:
+                rec["tokens_per_s"] = round((ntok - self._last[1]) / dt, 1)
+        self._last = (now, ntok)
+        with open(self.out / "metrics.jsonl", "a") as f:
+            f.write(json.dumps(rec) + "\n")
+
+    def on_save(self, args, state, control, **kw):
+        self.last_save = time.time()
+        self._status(state, "stopping" if STOP["requested"] else "training")
+
+
+def latest_checkpoint(out):
+    ckpts = sorted(out.glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[1]))
+    return str(ckpts[-1]) if ckpts else None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", choices=CFG, required=True)
+    ap.add_argument("--data", default=None)
+    ap.add_argument("--out", default=None)
+    ap.add_argument("--max-steps", type=int, default=-1, help="for smoke tests")
+    ap.add_argument("--limit", type=int, default=None, help="use only N examples")
+    ap.add_argument("--with-reasoning", action="store_true", help="inkling: train on teacher traces")
+    ap.add_argument("--resume", action="store_true", help="(default) resume from latest checkpoint")
+    ap.add_argument("--fresh", action="store_true", help="ignore existing checkpoints")
+    ap.add_argument("--ckpt-minutes", type=int, default=30, help="also checkpoint this often")
+    ap.add_argument("--battery-pct", type=int, default=25, help="stop if on battery at/below this")
+    ap.add_argument("--seed", type=int, default=0)
+    a = ap.parse_args()
+    c = CFG[a.model]
+    TEMPLATE_KW.update(c.get("template_kwargs", {}))
+    if a.model == "inkling":
+        INKLING_LIKE.add("reasoning_effort")
+    data = Path(a.data or ROOT / f"data/sft/{a.model}.jsonl")
+    out = Path(a.out or ROOT / f"runs/{a.model}-sft")
+    out.mkdir(parents=True, exist_ok=True)
+    if (out / "DONE").exists() and not a.fresh:
+        print(f"[train] {out} already finished (DONE); use --fresh to retrain")
+        return
+
+    tok = AutoTokenizer.from_pretrained(c["base"])
+    if tok.pad_token_id is None:
+        tok.pad_token = tok.eos_token
+
+    # Tokenize (cached per data file + settings).
+    cache = out / f"tokens-{data.stem}-{int(a.with_reasoning)}-{c['max_len']}.pt"
+    if cache.exists() and cache.stat().st_mtime > data.stat().st_mtime:
+        examples = torch.load(cache)
+    else:
+        t, examples, skipped, stats = time.time(), [], 0, {}
+        with data.open() as f:
+            for n, line in enumerate(f):
+                if a.limit and n >= a.limit:
+                    break
+                e = encode(tok, json.loads(line), c["max_len"], a.with_reasoning, stats)
+                if e is None:
+                    skipped += 1
+                else:
+                    examples.append(e)
+        torch.save(examples, cache)
+        print(f"tokenized {len(examples)} examples ({skipped} skipped, {stats}) in {time.time() - t:.0f}s")
+    random.Random(a.seed).shuffle(examples)
+    n_eval = min(500, max(20, len(examples) // 50))
+    eval_set, train_set = examples[:n_eval], examples[n_eval:]
+    n_tok = sum(len(e["input_ids"]) for e in train_set)
+    print(f"train {len(train_set)} ({n_tok / 1e6:.1f}M tokens), eval {len(eval_set)}")
+
+    model = c["loader"].from_pretrained(c["base"], dtype=torch.bfloat16, device_map={"": 0})
+    model.config.use_cache = False
+    lora = LoraConfig(r=c["r"], lora_alpha=c["alpha"], lora_dropout=0.05, target_modules=c["targets"],
+                      task_type="CAUSAL_LM")
+    model = get_peft_model(model, lora)
+    model.print_trainable_parameters()
+
+    # Batch by token budget: per-device batch 1, accumulate to ~batch_tokens per step.
+    avg_len = n_tok / max(1, len(train_set))
+    accum = max(1, round(c["batch_tokens"] / avg_len))
+    steps_per_epoch = math.ceil(len(train_set) / accum)
+    args = TrainingArguments(
+        output_dir=str(out), per_device_train_batch_size=1, per_device_eval_batch_size=1,
+        gradient_accumulation_steps=accum, num_train_epochs=c["epochs"], max_steps=a.max_steps,
+        learning_rate=c["lr"], lr_scheduler_type="cosine", warmup_ratio=0.03, weight_decay=0.0,
+        bf16=True, gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        logging_steps=5, eval_strategy="steps", eval_steps=max(20, steps_per_epoch // 10),
+        save_strategy="steps", save_steps=max(20, steps_per_epoch // 10), save_total_limit=3,
+        group_by_length=True, length_column_name="input_ids", report_to="none",
+        include_num_input_tokens_seen=True,
+        dataloader_num_workers=2, remove_unused_columns=False, seed=a.seed)
+    print(f"accumulation {accum} (~{accum * avg_len:.0f} tokens/step), {steps_per_epoch} steps/epoch")
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
+        signal.signal(sig, _request_stop)
+    trainer = Trainer(model=model, args=args, train_dataset=train_set, eval_dataset=eval_set,
+                      data_collator=TokenBudgetCollator(tok.pad_token_id),
+                      callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)])
+    resume = None if a.fresh else latest_checkpoint(out)
+    print(f"[train] {'resuming from ' + resume if resume else 'starting fresh'}", flush=True)
+    trainer.train(resume_from_checkpoint=resume)
+    if STOP["requested"]:
+        print(f"[train] stopped cleanly ({STOP['why']}) at step {trainer.state.global_step}; "
+              f"restart the same command to resume", flush=True)
+        (out / "STOPPED").write_text(STOP["why"] or "")
+        return
+    model.save_pretrained(out / "adapter")
+    tok.save_pretrained(out / "adapter")
+    (out / "DONE").write_text(time.strftime("%Y-%m-%d %H:%M:%S"))
+    Path(out / "STOPPED").unlink(missing_ok=True)
+    print(f"saved adapter to {out / 'adapter'}; peak GPU {torch.cuda.max_memory_allocated() / 1e9:.1f} GB")
+
+
+if __name__ == "__main__":
+    main()

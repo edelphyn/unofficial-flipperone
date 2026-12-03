@@ -1,0 +1,4 @@
+FROM docker.io/library/alpine:3.20
+RUN apk add --no-cache samba && mkdir -p /srv/public /srv/hr && echo 'Q3 roadmap' > /srv/public/roadmap.txt && \
+    printf '[global]\n workgroup = LABCORP\n server string = Lab Corp File Server\n map to guest = Bad User\n server min protocol = SMB2\n[public]\n path = /srv/public\n guest ok = yes\n read only = yes\n[hr]\n path = /srv/hr\n guest ok = no\n' > /etc/samba/smb.conf
+CMD ["smbd", "--foreground", "--no-process-group", "--debug-stdout"]

@@ -1,0 +1,27 @@
+{
+ "tools": {
+  "send_to_flipper_zero": "{\"device\": \"/dev/ttyACM0\", \"output\": \"<raw CLI text, echo and prompt stripped>\", \"completed\": true|false (false = timed out and stopped with Ctrl+C)} or on failure {\"error\": \"user_cancelled\"|\"connect_timeout\"} or {\"error\": \"serial_error\", \"detail\": \"...\"}",
+  "linux_command": "{\"exit_code\": 0, \"stdout\": \"<raw terminal text>\", \"stderr\": \"\", \"truncated\": false} - if output exceeds ~200 lines: stdout keeps the first and last 100 lines with \"\\n[... 4870 lines omitted ...]\\n\" between, \"truncated\": true, \"full_output\": \"/root/.assistant/out/<id>.txt\", \"total_lines\": 5070",
+  "kali_tool": "{\"exit_code\": 0, \"stdout\": \"<raw terminal text>\", \"stderr\": \"\", \"truncated\": false} - if output exceeds ~200 lines: stdout keeps the first and last 100 lines with \"\\n[... 4870 lines omitted ...]\\n\" between, \"truncated\": true, \"full_output\": \"/root/.assistant/out/<id>.txt\", \"total_lines\": 5070 (plus \"command\": \"<full command line run>\")",
+  "tool_help": "{\"tool\": \"..\", \"source\": \"tldr\"|\"help\"|\"man\", \"text\": \"<help text>\"} or {\"error\": \"not_found\", \"detail\": \"no such command\"}",
+  "knowledge": "search: {\"results\": [{\"id\": \"doc:123\", \"source\": \"man\", \"title\": \"..\", \"text\": \"<passage>\"}], \"total\": 5}; add: {\"ok\": true, \"id\": \"note:1\"}",
+  "web_search": "{\"results\": [{\"title\": \"...\", \"url\": \"...\", \"snippet\": \"...\"}]}",
+  "fetch_url": "{\"url\": \"...\", \"title\": \"...\", \"text\": \"<main text, may be truncated>\"}",
+  "wifi_scan": "{\"networks\": [{\"ssid\": \"...\", \"bssid\": \"aa:bb:..\", \"channel\": 36, \"band\": \"5\", \"signal_dbm\": -60, \"security\": \"WPA2\"}]}",
+  "ble_scan": "{\"devices\": [{\"address\": \"..\", \"name\": \"..\" or null, \"rssi\": -70, \"services\": [\"..\"], \"manufacturer_data\": {\"0x004c\": \"hex\"}}]}",
+  "net_info": "{\"interfaces\": [{\"name\": \"eth0\", \"state\": \"up\", \"mac\": \"..\", \"addresses\": [\"192.168.1.20/24\"]}], \"routes\": [\"..\"], \"dns\": [\"..\"]}",
+  "gpio_read": "{\"pin\": \"B0\", \"value\": 0|1}",
+  "gpio_write": "{\"pin\": \"B0\", \"value\": 0|1, \"ok\": true}",
+  "uart_transfer": "{\"port\": \"UART2\", \"baud\": 115200, \"sent_bytes\": 3, \"received\": \"<text>\", \"received_hex\": \"..\"}",
+  "i2c_transfer": "scan: {\"bus\": \"I2C2\", \"devices\": [\"0x3c\"]}; read: {\"bus\": .., \"address\": .., \"register\": .., \"data\": \"hex\"}; write: {\"ok\": true}",
+  "spi_transfer": "{\"bus\": \"SPI3\", \"sent\": \"hex\", \"received\": \"hex\"}",
+  "can_send": "{\"bus\": \"CAN0\", \"ok\": true}",
+  "can_dump": "{\"bus\": \"CAN0\", \"bitrate\": 500000, \"frames\": [{\"t\": 0.0012, \"id\": \"0x123\", \"data\": \"hex\"}], \"count\": 42}",
+  "modules_info": "{\"modules\": [{\"type\": \"cellular\"|\"sdr\"|\"gnss\"|\"lora\"|\"storage\"|\"wifi\", \"slot\": \"m2\"|\"usb\", \"model\": \"..\", \"driver\": \"..\", \"status\": \"ready\"|\"no_driver\"|\"error\"}]} (often only some or none are installed)",
+  "cellular": "status: {\"state\": \"registered\"|\"connected\"|\"searching\"|\"locked\"|\"disabled\", \"operator\": \"..\", \"access_tech\": \"5gnr\"|\"lte\"|.., \"sim\": \"ready\"|\"missing\", \"ip\": \"..\"}; signal: {\"rsrp_dbm\": -95, \"rsrq_db\": -11, \"sinr_db\": 12}; sms_list: {\"messages\": [{\"from\": \"..\", \"time\": \"..\", \"text\": \"..\"}]}; sms_send/connect/disconnect: {\"ok\": true}; at: {\"response\": \"<raw modem reply>\"}",
+  "gnss": "fix: {\"mode\": \"3d\"|\"2d\"|\"no_fix\", \"lat\": 0.0, \"lon\": 0.0, \"alt_m\": 0, \"speed_mps\": 0, \"time\": \"..\", \"hdop\": 1.1, \"satellites_used\": 9}; satellites: {\"satellites\": [{\"prn\": 5, \"constellation\": \"GPS\", \"elevation\": 40, \"azimuth\": 120, \"snr\": 32, \"used\": true}]}",
+  "sdr": "info: {\"driver\": \"..\", \"label\": \"..\", \"freq_range_hz\": [70000000, 6000000000], \"sample_rates\": [..], \"tx\": true|false}; sweep: {\"bins\": [{\"freq_hz\": .., \"power_db\": ..}] (max ~60), \"peaks\": [{\"freq_hz\": .., \"power_db\": ..}]}; capture: {\"file\": \"..\", \"samples\": .., \"sample_rate\": .., \"format\": \"CS16\"}; decode: {\"messages\": [{\"time\": \"..\", \"model\": \"..\", \"fields\": {..}}]}; transmit: {\"ok\": true, \"duration_s\": ..}",
+  "lora": "info: {\"node_id\": \"!a1b2c3d4\", \"long_name\": \"..\", \"region\": \"EU_868\"|\"US\", \"modem_preset\": \"LONG_FAST\", \"firmware\": \"..\"}; nodes: {\"nodes\": [{\"id\": \"..\", \"name\": \"..\", \"snr\": 6.5, \"last_heard\": \"..\", \"hops\": 1}]}; send: {\"ok\": true}; listen: {\"messages\": [{\"from\": \"..\", \"channel\": 0, \"text\": \"..\", \"snr\": 7.0}]}"
+ },
+ "error": "{\"error\": \"<short_code>\", \"detail\": \"<message>\"}"
+}

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Assemble the Hugging Face model cards (release/cards/<model>.README.md).
+
+<model>.md is the per-model template; {common} is replaced with common.md, and {tools} inside
+common.md with a Tools section generated from data/tools/tools.json (the exact schemas the
+models are trained on), so the cards can't drift from the training data.
+
+  python3 scripts/build_cards.py
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+CARDS = ROOT / "release/cards"
+sys.path.insert(0, str(ROOT / "scripts"))
+SYSTEM = re.search(r'SYSTEM = \((.*?)\)\n', (ROOT / "scripts/gen_tool_data.py").read_text(), re.S)
+SYSTEM = "".join(re.findall(r'"([^"]*)"', SYSTEM.group(1)))
+
+GROUPS = [
+    ("Shell and Kali", ["linux_command", "kali_tool", "tool_help"]),
+    ("Knowledge and web", ["knowledge", "web_search", "fetch_url"]),
+    ("Networking and radios", ["net_info", "wifi_scan", "ble_scan"]),
+    ("Header pins and buses", ["gpio_read", "gpio_write", "uart_transfer", "i2c_transfer",
+                               "spi_transfer", "can_send", "can_dump"]),
+    ("M.2 and USB modules", ["modules_info", "cellular", "gnss", "sdr", "lora"]),
+    ("Flipper Zero", ["send_to_flipper_zero"]),
+    ("Escalation", ["escalate"]),
+]
+# What the runtime asks the user to confirm before running (mirrors is_hazardous() in
+# scripts/gen_tool_data.py, which decides where training samples contain confirmations).
+CONFIRM = {
+    "linux_command": "commands that change the system (rm, mv, dd, package installs, service and "
+                     "network changes, redirects to files...) or start an active security tool",
+    "kali_tool": "always",
+    "gpio_write": "always", "spi_transfer": "always", "can_send": "always",
+    "uart_transfer": "when `send` is set",
+    "i2c_transfer": "`write`",
+    "cellular": "`connect`, `sms_send`, `at`",
+    "sdr": "`transmit`",
+    "lora": "`send`",
+    "send_to_flipper_zero": "transmit, emulate, write, delete/rename/format storage, `gpio set`, "
+                            "update, factory reset",
+}
+
+
+def param_cell(name, p, required):
+    bits = [f"`{name}`" + ("" if name in required else "?"), p.get("type", "")]
+    if "enum" in p:
+        bits.append("one of " + ", ".join(f"`{v}`" for v in p["enum"]))
+    if p.get("description"):
+        bits.append(p["description"])
+    return bits[0] + " (" + "; ".join(b for b in bits[1:] if b) + ")"
+
+
+def tools_section():
+    tools = {t["function"]["name"]: t["function"] for t in json.loads((ROOT / "data/tools/tools.json").read_text())}
+    listed = [n for _, ns in GROUPS for n in ns]
+    assert sorted(listed) == sorted(tools), set(listed) ^ set(tools)
+    out = [
+        "## Tools",
+        "",
+        f"Every model uses the same **{len(tools)} tools**, as OpenAI-style function definitions. The model "
+        "only emits tool calls. The runtime on the Flipper One executes them and returns JSON results. "
+        "The exact JSON schemas (`tools.json`) and the system prompt will ship with the v0.1 runtime "
+        "files. Pass them unchanged, because the models were trained on exactly these definitions.",
+        "",
+        "In the tables, `name?` marks an optional parameter. **Confirm** lists what the runtime asks "
+        "the user to approve before running. If the user declines, the tool returns "
+        "`{\"error\": \"user_denied\"}` and the model is trained to accept that and offer alternatives.",
+        "",
+    ]
+    for title, names in GROUPS:
+        out += [f"### {title}", "", "| Tool | What it does | Parameters | Confirm |", "|---|---|---|---|"]
+        for n in names:
+            f = tools[n]
+            props = f.get("parameters", {}).get("properties", {})
+            req = f.get("parameters", {}).get("required", [])
+            params = "<br>".join(param_cell(k, v, req) for k, v in props.items()) or "none"
+            desc = f["description"].replace("|", "\\|")
+            out.append(f"| `{n}` | {desc} | {params.replace('|', chr(92) + '|')} | {CONFIRM.get(n, 'no')} |")
+        out.append("")
+    out += [
+        "**Conventions:**",
+        "",
+        "- Long shell output is truncated (`\"truncated\": true`, head and tail kept) and the full text "
+        "is saved to the file named in `full_output`, which the model can search with `linux_command`.",
+        "- `send_to_flipper_zero` passes one Flipper Zero CLI command (for example `subghz rx 433920000 0`, "
+        "`rfid read`, `storage list /ext/subghz`). Files on the Zero live under `/ext/...`. If no Zero "
+        "is plugged in, the runtime asks the user to connect one. `user_cancelled` and `connect_timeout` "
+        "are reported to the user, not retried.",
+        "- `escalate` is only offered when the user has configured a bigger model (Inkling 2 Mini on the "
+        "16 GB Flipper One, or another model the user chooses). The bigger model's answer goes straight "
+        "to the user. The fine-tuned models are trained both with and without it, so they work either way.",
+        "- Inkling 2 Mini v0.1 is stock weights: it gets the same tools and system prompt at runtime but "
+        "isn't fine-tuned on them until v0.2.",
+        "- Pin, bus and port names (`B0`–`B5`, `A2`–`A7`, `UART2`, `I2C2`, `SPI3`, `CAN0`, ...) follow the "
+        "Flipper One header. Hardware, module and Flipper Zero results in the v0.1 training data are "
+        "simulated (see the known limitation above).",
+        "",
+        "**System prompt** (keep identical at runtime):",
+        "",
+        "```text",
+        SYSTEM,
+        "```",
+    ]
+    return "\n".join(out)
+
+
+NC_LICENSE = ("These weights are released under **CC BY-NC 4.0** (non-commercial use, attribution "
+              "required).\nThe upstream model's own license and terms also apply and are reproduced or "
+              "linked below.")
+LICENSE = {
+    "gemma": NC_LICENSE, "lfm3": NC_LICENSE, "granite": NC_LICENSE, "lfm25": NC_LICENSE, "e4b": NC_LICENSE, "dory": NC_LICENSE,
+    # v0.1 mirrors Unsloth's unmodified Apache-2.0 file, which we can't relicense as non-commercial.
+    # The fine-tuned v0.2 weights will be CC BY-NC 4.0 like the other models.
+    "inkling": ("The v0.1 file is Unsloth's unmodified quantization of Inkling 2 Mini and stays under "
+                "the **Apache License 2.0** (copy in `LICENSE`). Inkling's acceptable-use policy also "
+                "applies. The fine-tuned weights planned for v0.2 will be released under **CC BY-NC 4.0**, "
+                "like the other models in this family."),
+}
+
+# card template -> Hugging Face repo
+REPOS = {"gemma": "flipper-one-assistant-gemma-4-e2b", "lfm3": "flipper-one-assistant-lfm3-1.7b",
+         "inkling": "flipper-one-assistant-inkling-2-mini-gguf",
+         "granite": "flipper-one-assistant-granite-4.1-3b", "lfm25": "flipper-one-assistant-lfm2.5-1.2b",
+         "e4b": "flipper-one-assistant-gemma-4-e4b", "dory": "flipper-one-assistant-dory-1.0-4b"}
+
+
+def main():
+    common = (CARDS / "common.md").read_text().replace("{tools}", tools_section())
+    for m in REPOS:
+        out = CARDS / f"{m}.README.md"
+        out.write_text((CARDS / f"{m}.md").read_text().replace("{common}", common.replace("{license}", LICENSE[m])))
+        print(f"wrote {out.relative_to(ROOT)} ({len(out.read_text())} chars)")
+
+
+if __name__ == "__main__":
+    main()
