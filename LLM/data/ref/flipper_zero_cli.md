@@ -1,6 +1,6 @@
 # Flipper Zero CLI reference
 
-Extracted from flipperzero-firmware be4fb60 2026-11-27.
+Extracted from flipperzero-firmware b5c0f59 2026-12-05.
 
 ## applications/main/ibutton/ibutton_cli.c
 

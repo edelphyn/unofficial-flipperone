@@ -43,7 +43,7 @@
   "type": "function",
   "function": {
    "name": "linux_command",
-   "description": "Run any shell command line on the Flipper One (Kali Linux, bash). Pipes and scripts allowed. Prefer kali_tool for a single security tool. Long output is truncated and saved to a file.",
+   "description": "Run any shell command line on the Flipper One (Debian 13, bash, as root). Pipes and scripts allowed. Prefer security_tool for a single security tool. Long output is truncated and saved to a file.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -64,8 +64,8 @@
  {
   "type": "function",
   "function": {
-   "name": "kali_tool",
-   "description": "Run a Kali Linux security tool (nmap, tshark, tcpdump, binwalk, aircrack-ng, sqlmap...). Long output is truncated and saved to a file.",
+   "name": "security_tool",
+   "description": "Run one security tool (nmap, tshark, tcpdump, binwalk, aircrack-ng, sqlmap...). Tools come from Debian's repositories; if one is missing the result says which package to install. Long output is truncated and saved to a file.",
    "parameters": {
     "type": "object",
     "properties": {
@@ -114,6 +114,93 @@
     },
     "required": [
      "tool"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "write_file",
+   "description": "Create or overwrite a text file (source code, config, script) with exactly this content; parent folders are created. Read files with linux_command (cat, sed -n).",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string",
+      "description": "Absolute, or relative to the home directory"
+     },
+     "content": {
+      "type": "string",
+      "description": "The complete file content"
+     },
+     "append": {
+      "type": "boolean",
+      "description": "Add to the end instead of overwriting"
+     }
+    },
+    "required": [
+     "path",
+     "content"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "edit_file",
+   "description": "Change part of a text file: replace old_text (exact match, including indentation; must occur once unless replace_all) with new_text. Returns the edited lines.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "path": {
+      "type": "string"
+     },
+     "old_text": {
+      "type": "string"
+     },
+     "new_text": {
+      "type": "string"
+     },
+     "replace_all": {
+      "type": "boolean",
+      "description": "Replace every occurrence"
+     }
+    },
+    "required": [
+     "path",
+     "old_text",
+     "new_text"
+    ]
+   }
+  }
+ },
+ {
+  "type": "function",
+  "function": {
+   "name": "inspect_suspicious",
+   "description": "Check a suspicious email, link, web page or file for phishing and malware warning signs (sender and authentication, look-alike domains, forms, macros, auto-run actions, disguised file types). Static checks only; nothing is opened or run.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "type": "string",
+      "enum": [
+       "email",
+       "url",
+       "page",
+       "file"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "description": "email: the raw message (headers and body) or a path to an .eml file; url: the link; page: a URL or a saved .html path; file: a path on the device"
+     }
+    },
+    "required": [
+     "kind",
+     "target"
     ]
    }
   }

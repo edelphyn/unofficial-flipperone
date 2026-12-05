@@ -64,7 +64,7 @@ lossless and serves as both the requantization source and the KLD reference.
 * Size (must be ≤ 12.3 GB) and peak RSS at 64K (`scripts/measure_mem.sh`).
 * **KL divergence vs Q8_K_XL** on a held-out in-domain text (`llama-perplexity
   --kl-divergence`): mean KLD, 99th-percentile KLD, top-1 token agreement.
-* Eval harness: tool rounds (action, tool match, schema) + KaliBench, against the same
+* Eval harness: tool rounds (action, tool match, schema) + cmdbench, against the same
   endpoint settings as the device.
 * Long-context check for the KV choice (q8/q4 vs q4/q4): retrieval of facts 30K+ tokens back.
 * CPU speed (Z13 now; **ARM speed needs an RK3576 board**: IQ2/IQ3 kernels are slower than

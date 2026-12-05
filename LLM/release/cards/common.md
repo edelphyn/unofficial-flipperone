@@ -6,20 +6,20 @@ files for what is uploaded so far. Expect frequent updates.
 ## Project
 
 A small family of local assistants for the [Flipper One](https://flipper.net/pages/flipper-one)
-(Rockchip RK3576, Kali Linux), sized per RAM tier:
+(Rockchip RK3576, Debian 13), sized per RAM tier:
 
 | Flipper One | Default model (always loaded) | Escalation model (swapped in on `escalate`) |
 |---|---|---|
-| 4 GB | [LFM3-1.7B](https://huggingface.co/espressocheese/flipper-one-assistant-lfm3-1.7b) (CPU); [Gemma 4 E2B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b) (CPU, ~4-bit) if it fits, being measured | [Dory 1.0 4B](https://huggingface.co/espressocheese/flipper-one-assistant-dory-1.0-4b) (CPU, ~3-bit) |
-| 8 GB | your choice: [LFM2.5-1.2B](https://huggingface.co/espressocheese/flipper-one-assistant-lfm2.5-1.2b) or [Granite 4.1 3B](https://huggingface.co/espressocheese/flipper-one-assistant-granite-4.1-3b) (NPU), or [Gemma 4 E2B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b) (CPU, Q8_0) | your choice: [Dory 1.0 4B](https://huggingface.co/espressocheese/flipper-one-assistant-dory-1.0-4b) or [Gemma 4 E4B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e4b) (CPU) |
-| 16 GB | your choice: [Gemma 4 E2B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b) (faster) or [Gemma 4 E4B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e4b) (smarter) (NPU) | [Inkling 2 Mini](https://huggingface.co/espressocheese/flipper-one-assistant-inkling-2-mini-gguf) (CPU) |
+| 4 GB | your choice: [Delphyn Nano Pacific](https://huggingface.co/espressocheese/delphyn-nano-pacific) (LFM2.5-1.2B, NPU) or [Delphyn Nano Atlantic](https://huggingface.co/espressocheese/delphyn-nano-atlantic) (LFM3-1.7B, CPU) | your choice: [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) (Gemma 4 E2B, CPU, ~4-bit) or [Delphyn Nano Antarctic](https://huggingface.co/espressocheese/delphyn-nano-antarctic) (Dory 1.0 4B, CPU, ~3-bit), if the RAM measurement confirms they fit |
+| 8 GB | your choice: [Delphyn Micro Pacific](https://huggingface.co/espressocheese/delphyn-micro-pacific) (Granite 4.1 3B, NPU) or [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) (Gemma 4 E2B, CPU, Q8_0) | your choice: [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) (Gemma 4 E4B, CPU) or [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) (Dory 1.0 4B, CPU) |
+| 16 GB | your choice: [Delphyn Mini Pacific](https://huggingface.co/espressocheese/delphyn-mini-pacific) (Gemma 4 E2B, faster) or [Delphyn Mini Atlantic](https://huggingface.co/espressocheese/delphyn-mini-atlantic) (Gemma 4 E4B, smarter) (NPU) | your choice: [Delphyn Mini Arctic](https://huggingface.co/espressocheese/delphyn-mini-arctic) (Gemma 4 26B A4B) or [Delphyn Mini Antarctic](https://huggingface.co/espressocheese/delphyn-mini-antarctic) (Inkling 2 Mini) (CPU) |
 
 Only one model is loaded at a time: when the default calls `escalate`, the runtime swaps in the
 bigger model, which answers the user directly. Any tier can point `escalate` at another model
 instead. NPU builds (`rkllm/`) target the RK3576 in the Flipper One, with RK3588 builds for
 other boards. Every model also has a GGUF for llama.cpp on the CPU.
 
-All models share one tool set (shell and Kali tools, Wi-Fi/BLE scans, GPIO/UART/I2C/SPI/CAN,
+All models share one tool set (shell and security tools, Wi-Fi/BLE scans, GPIO/UART/I2C/SPI/CAN,
 M.2 modules, a USB Flipper Zero, web search, an on-device knowledge base, and a generic
 `escalate` tool). Hazardous actions are confirmed by the user in the runtime. The full tool list is under
 [Tools](#tools).
@@ -29,7 +29,9 @@ tool behavior is trained on simulated tool outputs. Shell, knowledge-base and we
 trained on real outputs.
 
 This is an independent community project. It is **not affiliated with or endorsed by Flipper
-Devices**. "Flipper" and "Flipper One" are used only to describe the target hardware.
+Devices**. "Flipper" and "Flipper One" are used only to describe the target hardware. Base model names (Gemma,
+Granite, LFM, Dory, Inkling) only say where the weights come from: Google, IBM, Liquid AI, NVIDIA and
+Thinking Machines do not endorse this project. "Delphyn Nano", "Delphyn Micro" and "Delphyn Mini" are this project's own names for its 4 GB, 8 GB and 16 GB models.
 
 **Docs website:** https://espressocheese-flipper-one-assistant-docs.static.hf.space
 

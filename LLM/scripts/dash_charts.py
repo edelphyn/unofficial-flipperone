@@ -38,7 +38,9 @@ details.tv{margin-top:4px}details.tv summary{cursor:pointer;color:var(--muted);f
 
 CHART_JS = """
 <script>
-document.querySelectorAll('.viz[data-kind=line]').forEach(function(box){
+// charts bind to the elements they draw on; initCharts runs again after a live refresh
+window.initCharts=function(root){root=root||document;
+root.querySelectorAll('.viz[data-kind=line]').forEach(function(box){
   var d=JSON.parse(box.querySelector('script').textContent), svg=box.querySelector('svg'),
       cross=box.querySelector('.cross'), tip=box.querySelector('.tip');
   function show(ev){
@@ -56,7 +58,7 @@ document.querySelectorAll('.viz[data-kind=line]').forEach(function(box){
   function hide(){cross.style.visibility='hidden'; tip.style.visibility='hidden';}
   svg.addEventListener('pointermove',show); svg.addEventListener('pointerleave',hide);
 });
-document.querySelectorAll('.viz [data-tip]').forEach(function(el){
+root.querySelectorAll('.viz [data-tip]').forEach(function(el){
   var box=el.closest('.viz'), tip=box.querySelector('.tip');
   function show(ev){var r=box.getBoundingClientRect(); tip.replaceChildren();
     el.getAttribute('data-tip').split('|').forEach(function(t,i){var dv=document.createElement('div');
@@ -67,6 +69,8 @@ document.querySelectorAll('.viz [data-tip]').forEach(function(el){
   el.addEventListener('pointerleave',function(){tip.style.visibility='hidden';});
   el.addEventListener('blur',function(){tip.style.visibility='hidden';});
 });
+};
+initCharts(document);
 </script>
 """
 

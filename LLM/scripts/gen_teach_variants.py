@@ -15,7 +15,7 @@ teach mode should surface.
 
 Checks (a variant is rejected, never patched):
   - one narration per tool-call turn, lengths in range, final answer long enough to teach
-  - for kali_tool / linux_command / send_to_flipper_zero turns: the narration shows the command
+  - for security_tool / linux_command / send_to_flipper_zero turns: the narration shows the command
     (the executable / first word of the command, as actually called)
   - no invented specifics: every IPv4 address, MAC, port-like "N/tcp", and *.lab.internal host
     in the new text must already appear in the original conversation
@@ -51,7 +51,7 @@ GEN_FILES = ["genfull.jsonl", "valfix.jsonl", "fzfix-check.jsonl", "fzfix-check2
 WEIGHTS = {"single_tool": 0.20, "multi_tool": 0.18, "flipper_zero": 0.16, "complex": 0.12,
            "knowledge": 0.08, "tool_error": 0.07, "no_tool": 0.08, "authorization": 0.05,
            "clarify": 0.03, "unavailable": 0.03}
-CMD_TOOLS = {"kali_tool", "linux_command", "send_to_flipper_zero"}
+CMD_TOOLS = {"security_tool", "linux_command", "send_to_flipper_zero"}
 IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b")
 MAC = re.compile(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", re.I)
 PORT = re.compile(r"\b\d{1,5}/(?:tcp|udp)\b", re.I)
@@ -73,7 +73,7 @@ def similar(a, b):
     return float(v[0] @ v[1])
 
 PROMPT = """You are rewriting the assistant's narration in a training conversation for the Flipper One \
-assistant (a pocket Kali Linux device). The user wants to LEARN, not just get results: they say so in their message.
+assistant (a pocket Debian Linux device). The user wants to LEARN, not just get results: they say so in their message.
 
 Rules:
 - First rewrite the user's message so it contains a natural request to learn, e.g. "and explain \
@@ -84,7 +84,7 @@ user's tone and the request itself EXACTLY the same (same target, same task, sam
 - For each tool-call step, write 1-4 sentences shown BEFORE the call: what you are about to run and \
 why, and the exact command the user could type themselves (in backticks), with the important flags \
 explained briefly.
-- Shell tools (kali_tool, linux_command) and send_to_flipper_zero: show the command exactly as called.
+- Shell tools (security_tool, linux_command) and send_to_flipper_zero: show the command exactly as called.
 - The other tools are assistant tools, NOT shell commands: never write their names as something to \
 type (no `ble_scan ...`, `wifi_scan ...`). Say what the tool does, then give the real Linux equivalent \
 from this table when it fits, adapted to the call's arguments:
@@ -96,7 +96,7 @@ task. Use Markdown sparingly (short lists, backticks).
 - Use ONLY facts present in the conversation below (tool results, user message). Never invent hosts, \
 addresses, ports, versions or findings. If a step failed or was declined, explain what that means.
 - Don't ask the user for authorization or confirmation (the device asks before hazardous actions).
-- Stay accurate to Kali/Linux/Flipper Zero usage; keep it friendly and concise for a teacher \
+- Stay accurate to Debian Linux/Flipper One/Flipper Zero usage; keep it friendly and concise for a teacher \
 (the final answer roughly 120-450 words).
 
 The original assistant's private reasoning (use it to explain your thinking, don't quote it):
@@ -157,7 +157,7 @@ def call_words(call):
     a = call["function"]["arguments"]
     a = json.loads(a) if isinstance(a, str) else a
     name = call["function"]["name"]
-    if name == "kali_tool":
+    if name == "security_tool":
         return [a.get("tool", "")]
     cmd = (a.get("command") or "").strip()
     first = re.split(r"[\s|;&]", cmd)[0] if cmd else ""

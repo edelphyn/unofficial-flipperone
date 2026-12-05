@@ -1,4 +1,5 @@
-"""Convert Gemma 4 E2B-it to RKLLM for the RK3576 NPU (W4A16, grouped)."""
+"""Convert a Hugging Face checkpoint to RKLLM (W4A16, grouped). Written for Gemma 4 E2B, used for
+every NPU model (Granite via granite_to_llama.py first). RK_PLATFORM=RK3576 (default) or RK3588."""
 import json
 import os
 import sys
@@ -54,6 +55,27 @@ for q, a in pairs:
     prompt = tok.apply_chat_template(
         [{"role": "user", "content": q}], tokenize=False, add_generation_prompt=True)
     data.append({"input": prompt, "target": a})
+# In-domain calibration: RK_CALIB=data/sft/<model>.jsonl adds up to RK_CALIB_N real training
+# conversations (prompt = everything before the last assistant turn, target = that turn).
+if os.environ.get("RK_CALIB"):
+    import random
+    rows = [json.loads(l) for l in open(os.environ["RK_CALIB"]) if l.strip()]
+    random.Random(0).shuffle(rows)
+    want, max_chars = int(os.environ.get("RK_CALIB_N", "48")), 12000
+    for r in rows:
+        if len(data) >= want + len(pairs):
+            break
+        msgs = r["messages"]
+        if not msgs or msgs[-1]["role"] != "assistant" or not msgs[-1].get("content"):
+            continue
+        try:
+            prompt = tok.apply_chat_template(msgs[:-1], tools=r.get("tools") or None, tokenize=False,
+                                             add_generation_prompt=True)
+        except Exception:  # noqa: BLE001 (template rejects this record's shape)
+            continue
+        if len(prompt) + len(msgs[-1]["content"]) <= max_chars:
+            data.append({"input": prompt, "target": msgs[-1]["content"]})
+    print(f"calibration: {len(data)} samples ({len(data) - len(pairs)} in-domain)", flush=True)
 calib = os.path.join(OUT_DIR, "calib.json")
 with open(calib, "w") as f:
     json.dump(data, f, ensure_ascii=False, indent=1)
@@ -68,13 +90,13 @@ if ret != 0:
 
 t = time.time()
 ret = llm.build(do_quantization=True, optimization_level=1, quantized_dtype=QDTYPE,
-                quantized_algorithm="grq", target_platform="RK3576", num_npu_core=2,
+                quantized_algorithm="grq", target_platform=os.environ.get("RK_PLATFORM", "RK3576"), num_npu_core=3 if os.environ.get("RK_PLATFORM", "RK3576") == "RK3588" else 2,
                 dataset=calib, max_context=int(os.environ.get("RK_MAX_CONTEXT", "16384")))  # RKLLM 1.3.1 cap: 16384
 print(f"build ret={ret} ({time.time()-t:.0f}s)")
 if ret != 0:
     sys.exit(ret)
 
-out = os.path.join(OUT_DIR, f"gemma-4-E2B-it_{QDTYPE}_RK3576.rkllm")
+out = os.path.join(OUT_DIR, f"{os.path.basename(os.path.normpath(MODEL))}_{QDTYPE}_{os.environ.get('RK_PLATFORM', 'RK3576')}.rkllm")
 # RK_EXPORT_EMBEDDING=0 leaves the embedding tables out of the .rkllm file (the app then
 # supplies embeddings itself): the route to fit E2B's NPU model on 8 GB / 4 GB Flipper Ones.
 export_emb = os.environ.get("RK_EXPORT_EMBEDDING", "1") != "0"

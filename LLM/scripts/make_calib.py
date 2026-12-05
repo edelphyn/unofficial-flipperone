@@ -5,7 +5,7 @@ disjoint file for KL-divergence measurement.
 Text is rendered with the model's own chat template (tool schemas included where the source
 is a tool conversation), so activation statistics match what the device actually processes.
 
-Mix (by characters): generated tool conversations, KaliBench command requests, Stack Exchange
+Mix (by characters): generated tool conversations, cmdbench command requests, Stack Exchange
 Q&A, security Q&A (Trendyol), tldr + man/Flipper passages from the knowledge base, and some
 general chat (SmolTalk) so the matrix doesn't over-specialize.
 
@@ -28,7 +28,7 @@ SYSTEM = ("You are the assistant on a Flipper One, a pocket ARM Linux computer f
           "hardware hacking and security work. Use the tools to act on the device; answer "
           "directly when no tool is needed. Be concise. Only scan, capture, transmit or emulate "
           "against networks and devices the user is authorized to test.")
-SHARE = {"gen": 0.30, "kalibench": 0.12, "se": 0.18, "security": 0.12, "reference": 0.18,
+SHARE = {"gen": 0.30, "cmdbench": 0.12, "se": 0.18, "security": 0.12, "reference": 0.18,
          "general": 0.10}
 
 
@@ -43,14 +43,14 @@ def items(rng):
     for f in glob.glob(str(ROOT / "data/gen/*.jsonl")):
         if "rejects" not in f:
             out["gen"] += [("chat", r["messages"], TOOLS) for r in jl(f)]
-    kb = ROOT / "data/hf/KaliBench/data/train.jsonl"
+    kb = ROOT / "data/hf/cmdbench/data/train.jsonl"
     for r in jl(kb):
         cmd = r["ground_truth_command"]
         tool, _, args = cmd.partition(" ")
-        out["kalibench"].append(("chat", [
+        out["cmdbench"].append(("chat", [
             {"role": "system", "content": SYSTEM}, {"role": "user", "content": r["query"]},
             {"role": "assistant", "content": "", "tool_calls": [{"type": "function", "function": {
-                "name": "kali_tool", "arguments": {"tool": tool, "args": args}}}]}], TOOLS))
+                "name": "security_tool", "arguments": {"tool": tool, "args": args}}}]}], TOOLS))
     for r in jl(ROOT / "data/se/quick.jsonl")[:20000] + jl(ROOT / "data/se/big.jsonl")[:20000]:
         if r.get("answer"):
             out["se"].append(("chat", [{"role": "user", "content": r["question"]},

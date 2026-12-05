@@ -1,0 +1,2 @@
+{"name": "slint-ui", "version": "0.0.0-headless", "main": "index.js", "license": "MIT",
+ "description": "Headless stand-in for slint-ui, for running FlipCTL script apps in the lab"}

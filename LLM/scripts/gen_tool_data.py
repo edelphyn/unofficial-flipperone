@@ -75,11 +75,19 @@ SYSTEM_RUNTIME = SYSTEM.replace(
 
 
 # Extra grounding for the teacher only (not stored in the samples).
-TEACHER_NOTES = f"""The Flipper One runs Kali Linux (root shell; nmap, tcpdump, tshark, dig, whois, curl,
-openssl, iw, bluetoothctl, binwalk, can-utils, i2c-tools are installed).
-Running ONE security tool (nmap, masscan, tshark, tcpdump, binwalk, nikto, gobuster, whatweb,
-sslscan, enum4linux-ng, hydra, smbclient, ...) = kali_tool with tool + args, e.g.
-kali_tool(tool="nmap", args="-sV -p 22,80 10.0.0.5"). Use linux_command only for pipelines,
+TEACHER_NOTES = f"""The Flipper One runs Flipper OS: Debian 13 "trixie" (arm64; root shell; apt with
+trixie-backports). Always there: tcpdump, iw, iproute2, nftables, curl, wget, jq, openssl, gpiod,
+i2c-tools, bluez, ModemManager, git, gcc/make, python3 3.13. Security tools come from Debian's
+repositories (nmap, tshark, masscan, binwalk, hydra, sqlmap, gobuster, ffuf, whatweb, sslscan,
+smbclient, aircrack-ng, john, hashcat, ...); the user has usually installed the ones they use. If a
+tool turns out to be missing (security_tool returns not_installed with the Debian package), say so
+and offer to install it: ask before running apt install, since it changes the system. NOT in
+Debian: nikto, enum4linux/enum4linux-ng, searchsploit/exploitdb, metasploit, netexec, responder,
+impacket scripts: use Debian alternatives (nmap NSE scripts such as http-enum/smb-enum-*,
+smbclient, rpcclient, whatweb, gobuster) instead of suggesting those.
+Running ONE security tool (nmap, masscan, tshark, tcpdump, binwalk, gobuster, whatweb,
+sslscan, hydra, smbclient, ...) = security_tool with tool + args, e.g.
+security_tool(tool="nmap", args="-sV -p 22,80 10.0.0.5"). Use linux_command only for pipelines,
 scripts, several commands, or ordinary utilities (ip, ss, cat, grep, curl, journalctl...).
 Never wrap a command in `timeout`, `| head`, `| tail` or `2>&1`: tools stop long runs themselves
 (pass timeout_s) and long output is truncated and saved automatically.
@@ -176,6 +184,11 @@ CATEGORIES = {
                      "command syntax, a man-page detail), best answered by searching the "
                      "on-device knowledge base first; or a task where the user asks to remember "
                      "a finding, device detail or credential-free note for later."),
+    "tool_missing": (4, "a normal security task (scan or enumerate a lab host, capture or analyse "
+                        "traffic, crack a lab hash, inspect a firmware image) on a Flipper One that was "
+                        "just set up, so the tool it needs is not installed yet. About half the time the "
+                        "user already says to install whatever is needed; otherwise the assistant should "
+                        "ask before installing. Involve: {tool}."),
     "complex": (15, "a hard task: multi-step investigation, long or tricky code (scripts, parsers, "
                     "firmware analysis), deep security analysis, or protocol reverse engineering. "
                     "Scope it so it can be done in about 6-10 tool calls: one host, one file, one "
@@ -186,7 +199,7 @@ FZ_AREAS = ["Sub-GHz receive/analysis", "Sub-GHz transmit from a saved file", "N
             "NFC Ultralight block read", "125 kHz RFID read/emulate", "infrared send/receive",
             "iButton read", "1-Wire search", "device info and storage listing", "GPIO on the Zero"]
 TOOL_NAMES = [n for n in TOOL_BY_NAME if n != "send_to_flipper_zero"]
-TOOL_NAMES += ["kali_tool", "kali_tool", "linux_command"]  # weight the shell tools up
+TOOL_NAMES += ["security_tool", "security_tool", "linux_command"]  # weight the shell tools up
 
 # Result contract for each tool. Simulated results must match what the real implementations
 # return on the device, or the models learn to read output that never appears.
@@ -202,7 +215,7 @@ RESULT_FORMATS = {
                             'Ctrl+C)} or on failure {"error": "user_cancelled"|"connect_timeout"} '
                             'or {"error": "serial_error", "detail": "..."}',
     "linux_command": SHELL_FMT,
-    "kali_tool": SHELL_FMT + ' (plus "command": "<full command line run>")',
+    "security_tool": SHELL_FMT + ' (plus "command": "<full command line run>")',
     "tool_help": '{"tool": "..", "source": "tldr"|"help"|"man", "text": "<help text>"} or '
                  '{"error": "not_found", "detail": "no such command"}',
     "knowledge": 'search: {"results": [{"id": "doc:123", "source": "man", "title": "..", "text": '
@@ -248,23 +261,23 @@ RESULT_FORMATS = {
 }
 ERROR_FORMAT = '{"error": "<short_code>", "detail": "<message>"}'
 
-# Known Kali tool names (KaliBench, executed in a real Kali image) and tldr pages for tool_help.
-KALI_TOOLS = set()
+# Known security tool names (cmdbench) and tldr pages for tool_help.
+SEC_TOOLS = set()
 for _sp in ("train", "test"):
-    _f = ROOT / f"data/hf/KaliBench/data/{_sp}.jsonl"
+    _f = ROOT / f"data/hf/cmdbench/data/{_sp}.jsonl"
     if _f.exists():
-        KALI_TOOLS |= {json.loads(l)["tool_name"] for l in _f.open()}
+        SEC_TOOLS |= {json.loads(l)["tool_name"] for l in _f.open()}
 TLDR = {}
 for _d in ("common", "linux"):
     for _f in (ROOT / "data/ref/tldr/pages" / _d).glob("*.md"):
         TLDR.setdefault(_f.stem, _f)
-KALI_TOOLS |= {"nmap", "tshark", "tcpdump", "binwalk", "masscan", "nikto", "sqlmap", "hydra",
+SEC_TOOLS |= {"nmap", "tshark", "tcpdump", "binwalk", "masscan", "nikto", "sqlmap", "hydra",
                "aircrack-ng", "airodump-ng", "airmon-ng", "wifite", "bettercap", "responder",
                "gobuster", "ffuf", "whatweb", "sslscan", "enum4linux", "smbclient", "hashcat",
                "john", "msfconsole", "searchsploit", "netdiscover", "arp-scan", "hcxdumptool"}
-# Active security tools that make a linux_command line hazardous. Curated: KaliBench's name
-# list also contains general utilities (ls, cat, git...), so it is only used to validate kali_tool.
-KALI_HAZARD = {"nmap", "masscan", "tcpdump", "nikto", "sqlmap", "hydra", "medusa", "ncrack",
+# Active security tools that make a linux_command line hazardous. Curated: cmdbench's name
+# list also contains general utilities (ls, cat, git...), so it is only used to validate security_tool.
+SEC_HAZARD = {"nmap", "masscan", "tcpdump", "nikto", "sqlmap", "hydra", "medusa", "ncrack",
                "aircrack-ng", "airodump-ng", "aireplay-ng", "airmon-ng", "wifite", "bettercap",
                "responder", "gobuster", "ffuf", "dirb", "wfuzz", "enum4linux", "hashcat", "john",
                "msfconsole", "msfvenom", "netdiscover", "arp-scan", "arpspoof", "ettercap",
@@ -372,12 +385,12 @@ WRITE_CMD = re.compile(r"(^|[;&|]\s*|sudo\s+)(rm|mv|dd|mkfs\S*|shred|truncate|ch
 
 def is_hazardous(name, args):
     """Actions the runtime UI asks the user to confirm before running."""
-    if name in ("kali_tool", "gpio_write", "spi_transfer", "can_send"):
+    if name in ("security_tool", "gpio_write", "spi_transfer", "can_send"):
         return True
     if name == "linux_command":
         cmd = args.get("command", "")
         return bool(WRITE_CMD.search(cmd)) or any(
-            re.search(r"(^|[\s;&|(])" + re.escape(t) + r"\b", cmd) for t in KALI_HAZARD)
+            re.search(r"(^|[\s;&|(])" + re.escape(t) + r"\b", cmd) for t in SEC_HAZARD)
     if name == "uart_transfer":
         return bool(args.get("send"))
     if name == "i2c_transfer":
@@ -422,34 +435,58 @@ HW_CMD = re.compile(r"(^|[\s;&|(])(iw|iwconfig|iwlist|airmon-ng|airodump-ng|aire
                     r"rfkill|nmcli)\b")
 
 
+_LAB_TL = threading.local()  # per-conversation lab container (tool_missing: a fresh stock Flipper One)
+FRESH_IPS = ["10.89.50.6", "10.89.50.7", "10.89.50.8", "10.89.50.9"]
+_fresh_lock = threading.Lock()
+
+
+class FreshFlipper:
+    """A brand-new stock Flipper One (no security tools; apt works via the lab mirror) for one
+    conversation: lab/lab.sh fresh NAME IP, removed afterwards."""
+    def __enter__(self):
+        with _fresh_lock:
+            self.ip = FRESH_IPS.pop(0)
+        self.name = "flab-deb-fresh-" + self.ip.rsplit(".", 1)[1]
+        subprocess.run([str(ROOT / "lab/lab.sh"), "fresh", self.name, self.ip], check=True,
+                       capture_output=True, timeout=120)
+        _LAB_TL.ex = shell_tools.PodmanExec(self.name)
+        return self
+
+    def __exit__(self, *exc):
+        _LAB_TL.ex = None
+        subprocess.run(["podman", "rm", "-f", "-t", "2", self.name], capture_output=True)
+        with _fresh_lock:
+            FRESH_IPS.append(self.ip)
+
+
 def run_in_lab(name, args):
     """Real execution for shell tools; None means 'simulate instead'."""
     if not LAB["on"] or name not in shell_tools.TOOLS:
         return None
     line = args.get("command", "") if name == "linux_command" else \
-        f"{args.get('tool', '')} {args.get('args', '')}" if name == "kali_tool" else ""
+        f"{args.get('tool', '')} {args.get('args', '')}" if name == "security_tool" else ""
     if name != "tool_help" and HW_CMD.search(line):
         return None
     a = dict(args)
     if "timeout_s" in a:
         a["timeout_s"] = min(int(a["timeout_s"]), 300)
     try:
-        return json.dumps(shell_tools.call(LAB["ex"], name, a), ensure_ascii=False)
+        return json.dumps(shell_tools.call(getattr(_LAB_TL, "ex", None) or LAB["ex"], name, a), ensure_ascii=False)
     except Exception as e:  # noqa: BLE001
         return json.dumps({"error": "exec_failed", "detail": str(e)[:200]})
 
 
-# Security tools that read/analyse rather than act: still "Kali tools" for kali_tool routing.
-KALI_PASSIVE = {"tshark", "binwalk", "searchsploit", "whatweb", "sslscan", "smbclient",
+# Security tools that read/analyse rather than act: still security tools for security_tool routing.
+SEC_PASSIVE = {"tshark", "binwalk", "searchsploit", "whatweb", "sslscan", "smbclient",
                 "enum4linux-ng", "onesixtyone", "snmpwalk", "nbtscan", "dnsrecon", "dnsenum",
                 "fierce", "wpscan", "sslyze", "testssl.sh", "ike-scan", "smbmap", "rpcclient"}
 SHELL_META = re.compile(r"[|;&<>`$()\n]")
 
 
-def as_kali_tool(name, args, result=None):
-    """A linux_command that is just one Kali tool with plain arguments becomes kali_tool.
+def as_security_tool(name, args, result=None):
+    """A linux_command that is just one security tool with plain arguments becomes security_tool.
 
-    Same command, same output; it only teaches the models to use kali_tool for single tool
+    Same command, same output; it only teaches the models to use security_tool for single tool
     runs. Pipelines and anything with shell syntax stay linux_command."""
     if name != "linux_command":
         return name, args, result
@@ -457,7 +494,7 @@ def as_kali_tool(name, args, result=None):
     if not cmd or SHELL_META.search(cmd):
         return name, args, result
     head, _, rest = cmd.removeprefix("sudo ").partition(" ")
-    if head not in KALI_HAZARD | KALI_PASSIVE:
+    if head not in SEC_HAZARD | SEC_PASSIVE:
         return name, args, result
     new = {"tool": head, "args": rest.strip()}
     if "timeout_s" in args:
@@ -469,7 +506,7 @@ def as_kali_tool(name, args, result=None):
                 result = json.dumps({"command": f"{head} {rest}".strip(), **r}, ensure_ascii=False)
         except json.JSONDecodeError:
             pass
-    return "kali_tool", new, result
+    return "security_tool", new, result
 
 
 MODULE_TOOLS = {"cellular": "cellular modem", "gnss": "GNSS receiver", "sdr": "SDR",
@@ -572,11 +609,11 @@ _LAB_TOOLS = {}
 
 
 def lab_installed_tools():
-    """Executables installed in the Kali lab container (cached), so lab runs accept them."""
+    """Executables installed in the Debian lab container (cached), so lab runs accept them."""
     if not LAB["on"]:
         return set()
     if "set" not in _LAB_TOOLS:
-        p = subprocess.run(["podman", "exec", "flab-kali", "bash", "-c", "compgen -c"],
+        p = subprocess.run(["podman", "exec", "flab-deb", "bash", "-c", "compgen -c"],
                            capture_output=True, text=True)
         _LAB_TOOLS["set"] = {t for t in p.stdout.split() if t and t[0].isalpha()}
     return _LAB_TOOLS["set"]
@@ -585,21 +622,21 @@ def lab_installed_tools():
 TRIM = re.compile(r"\s*(2>&1)?\s*(\|\s*(head|tail)(\s+-n)?\s*-?\d+\s*)?$")
 
 
-def trim_to_kali_tool(args):
-    """`nmap ... 2>&1 | tail -60` -> kali_tool(nmap, ...): one Kali tool whose only extra shell is
-    output trimming is run as kali_tool WITHOUT the trimming (the runtime truncates long output
-    itself), so the stored call and its real lab result are both genuine kali_tool data."""
+def trim_to_security_tool(args):
+    """`nmap ... 2>&1 | tail -60` -> security_tool(nmap, ...): one security tool whose only extra shell is
+    output trimming is run as security_tool WITHOUT the trimming (the runtime truncates long output
+    itself), so the stored call and its real lab result are both genuine security_tool data."""
     cmd = args.get("command", "").strip()
     m = TRIM.search(cmd)
     core = cmd[:m.start()].strip() if m and m.group(0).strip() else cmd
     core = re.sub(r"^(sudo\s+)?(timeout\s+\d+[smh]?\s+)?", "", core)
     head, _, rest = core.partition(" ")
-    if head not in KALI_HAZARD | KALI_PASSIVE or SHELL_META.search(rest):
+    if head not in SEC_HAZARD | SEC_PASSIVE or SHELL_META.search(rest):
         return "linux_command", args
     new = {"tool": head, "args": rest.strip()}
     if "timeout_s" in args:
         new["timeout_s"] = args["timeout_s"]
-    return "kali_tool", new
+    return "security_tool", new
 
 
 def validate_call(call):
@@ -613,15 +650,15 @@ def validate_call(call):
             args = json.loads(args or "{}")
         except json.JSONDecodeError:
             return "arguments not JSON"
-    if name == "kali_tool" and isinstance(args, dict) and isinstance(args.get("args"), list) \
+    if name == "security_tool" and isinstance(args, dict) and isinstance(args.get("args"), list) \
             and all(isinstance(x, str) for x in args["args"]):
         args = dict(args, args=shlex.join(args["args"]))  # same command, the documented string form
     try:
         jsonschema.validate(args, TOOL_BY_NAME[name]["parameters"])
     except jsonschema.ValidationError as e:
         return f"schema: {e.message[:120]}"
-    if name == "kali_tool" and args["tool"] not in KALI_TOOLS | lab_installed_tools():
-        return f"unknown Kali tool {args['tool']!r}"
+    if name == "security_tool" and args["tool"] not in SEC_TOOLS | lab_installed_tools():
+        return f"unknown security tool {args['tool']!r}"
     if name == "send_to_flipper_zero":
         first = args["command"].strip().split()[0] if args["command"].strip() else ""
         if first not in FZ_COMMANDS:
@@ -630,6 +667,12 @@ def validate_call(call):
 
 
 MAX_CALLS = {"complex": 16, "multi_tool": 12}  # everything else: 10
+CATEGORY_NOTES = {  # extra teacher context per category (gen_code_data.py adds its own)
+    "tool_missing": "\nThis Flipper One was just set up from the stock Flipper OS image: no security tools "
+                    "are installed yet (its eth0 address may differ from 10.89.50.5). When a tool is "
+                    "missing, tell the user. If they already said to install what's needed, run "
+                    "apt update and apt install for the Debian package, then continue the task; "
+                    "otherwise ask before installing and stop there."}
 MAX_TOKENS = {"complex": 6144, "multi_tool": 4096}  # long scripts/reports need room after reasoning
 
 
@@ -637,9 +680,22 @@ _LAST = threading.local()
 
 
 def rollout(url, category, user_msg, max_calls=None):
+    if category == "tool_missing" and LAB["on"]:
+        with FreshFlipper():
+            rec, why = _rollout(url, category, user_msg, max_calls)
+        if rec is not None and not any(
+                m["role"] == "tool" and ('"not_installed"' in m["content"] or '"exit_code": 127' in m["content"])
+                for m in rec["messages"]):
+            return None, "tool_missing: no missing tool came up"
+        return rec, why
+    return _rollout(url, category, user_msg, max_calls)
+
+
+def _rollout(url, category, user_msg, max_calls=None):
     max_calls = max_calls or MAX_CALLS.get(category, 10)
     teacher_sys = SYSTEM + "\n\n" + TEACHER_NOTES + \
-        (FZ_NOTES if fz_notes_needed(category, user_msg) else "") + (LAB_NOTES if LAB["on"] else "")
+        (FZ_NOTES if fz_notes_needed(category, user_msg) else "") + (LAB_NOTES if LAB["on"] else "") + \
+        CATEGORY_NOTES.get(category, "")
     if category == "clarify":
         teacher_sys += ("\nThis request is missing a detail you cannot discover or safely assume. "
                         "Reply with one short clarifying question (optionally after one quick check). "
@@ -672,7 +728,7 @@ def rollout(url, category, user_msg, max_calls=None):
                 return None, args
             name = c["function"]["name"]
             if name == "linux_command":
-                name, args = trim_to_kali_tool(args)
+                name, args = trim_to_security_tool(args)
             clean_calls.append({"type": "function", "function": {"name": name, "arguments": args}})
         n_calls += len(clean_calls)
         if n_calls > max_calls:
@@ -685,7 +741,7 @@ def rollout(url, category, user_msg, max_calls=None):
         content = (msg.get("content") or "").strip()
         convo.append({"role": "assistant", "content": content, "tool_calls": [
             {"id": c.get("id", f"call_{i}"), "type": "function", "function": {
-                "name": cc["function"]["name"],  # rewritten name (e.g. kali_tool)
+                "name": cc["function"]["name"],  # rewritten name (e.g. security_tool)
                 "arguments": json.dumps(cc["function"]["arguments"])}}
             for i, (c, cc) in enumerate(zip(calls, clean_calls))]})
         results = []
@@ -697,7 +753,7 @@ def rollout(url, category, user_msg, max_calls=None):
             results.append(res)
             if sim_state.get("_simulated") or nm == "send_to_flipper_zero":
                 log.append({"name": nm, "args": cc["function"]["arguments"], "content": res})
-        norm = [as_kali_tool(cc["function"]["name"], cc["function"]["arguments"], r)
+        norm = [as_security_tool(cc["function"]["name"], cc["function"]["arguments"], r)
                 for cc, r in zip(clean_calls, results)]
         stored.append({"role": "assistant", "content": content, "tool_calls": [
             {"type": "function", "function": {"name": n, "arguments": a}} for n, a, _ in norm]})

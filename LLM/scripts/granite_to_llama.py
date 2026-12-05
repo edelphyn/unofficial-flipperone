@@ -2,7 +2,10 @@
 """Convert an IBM Granite (GraniteForCausalLM) checkpoint into an equivalent Llama checkpoint.
 
 RKLLM 1.3.1 (the latest toolkit) has no Granite support but converts Llama. Granite 4.1 dense is
-Llama plus four scalar multipliers, which fold into the weights exactly:
+Llama plus four scalar multipliers, which fold into the weights exactly. Also accepted: Granite 4.0
+Micro (model_type granitemoehybrid with ONLY attention layers and no experts; its fused
+shared_mlp.input_linear is [gate; up] and is split into gate_proj/up_proj). Granite 4.0 H models
+(Mamba-2 layers) cannot be converted: RKLLM has no Mamba support.
 
   inputs_embeds * embedding_multiplier      -> embed_tokens *= embedding_multiplier
   logits / logits_scaling                   -> lm_head = original embedding / logits_scaling
@@ -33,7 +36,13 @@ torch.set_num_threads(8)
 
 def convert():
     cfg = json.loads((SRC / "config.json").read_text())
-    assert cfg["model_type"] == "granite", cfg["model_type"]
+    hybrid = cfg["model_type"] == "granitemoehybrid"
+    assert cfg["model_type"] == "granite" or hybrid, cfg["model_type"]
+    if hybrid:
+        assert set(cfg.get("layer_types") or ["attention"]) == {"attention"}, "has Mamba layers: not convertible"
+        assert not cfg.get("num_local_experts"), "MoE: not convertible"
+        assert cfg.get("position_embedding_type", "rope") == "rope"
+        cfg["intermediate_size"] = cfg.get("shared_intermediate_size") or cfg["intermediate_size"]
     assert not cfg.get("attention_bias") and not cfg.get("mlp_bias")
     head_dim = cfg.get("head_dim") or cfg["hidden_size"] // cfg["num_attention_heads"]
     emb_m, res_m = cfg["embedding_multiplier"], cfg["residual_multiplier"]
@@ -56,6 +65,12 @@ def convert():
             out[k] = w * q_scale
         elif k.endswith("self_attn.o_proj.weight") or k.endswith("mlp.down_proj.weight"):
             out[k] = w * res_m
+        elif k.endswith("shared_mlp.input_linear.weight"):  # granite 4.0 micro: [gate; up]
+            gate, up = w.chunk(2, dim=0)
+            out[k.replace("shared_mlp.input_linear", "mlp.gate_proj")] = gate
+            out[k.replace("shared_mlp.input_linear", "mlp.up_proj")] = up
+        elif k.endswith("shared_mlp.output_linear.weight"):
+            out[k.replace("shared_mlp.output_linear", "mlp.down_proj")] = w * res_m
         else:
             out[k] = w
     DST.mkdir(parents=True, exist_ok=True)

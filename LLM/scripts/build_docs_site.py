@@ -101,7 +101,7 @@ def overview():
     common = (ROOT / "release/cards/common.md").read_text()
     common = common.split("{tools}")[0].replace("## Project\n", "")
     common = common.replace("[Tools](#tools)", "[Tools](tools.html)")
-    return ("Local assistant models for the Flipper One (RK3576, Kali Linux): a small default model "
+    return ("Local assistant models for the Flipper One (RK3576, Debian 13): a small default model "
             "that's always loaded and a bigger one it can hand off to, sized per RAM tier.\n\n"
             f"**[All models on Hugging Face]({COLLECTION})** · **[Source code]({CODE})**\n\n" + common)
 

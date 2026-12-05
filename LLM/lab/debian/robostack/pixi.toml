@@ -1,0 +1,38 @@
+# ROS 2 Lyrical on Flipper OS (Debian 13): packages.ros.org has no Lyrical binaries for trixie, so
+# ROS comes from RoboStack (conda packages, linux-aarch64 for the Flipper One, linux-64 for the lab).
+# Activate in a shell:   eval "$(pixi shell-hook --manifest-path /opt/robostack)"
+[workspace]
+name = "robostack"
+channels = ["robostack-lyrical", "conda-forge"]
+platforms = ["linux-aarch64", "linux-64"]
+
+[dependencies]
+python = "*"
+compilers = "*"
+cmake = "*"
+pkg-config = "*"
+make = "*"
+ninja = "*"
+colcon-common-extensions = "*"
+vcstool = "*"
+pytest = "*"
+libclang = "*"
+ros-lyrical-ros-base = "*"
+ros-lyrical-demo-nodes-cpp = "*"
+ros-lyrical-demo-nodes-py = "*"
+ros-lyrical-example-interfaces = "*"
+ros-lyrical-rclcpp-action = "*"
+ros-lyrical-tf2-ros = "*"
+ros-lyrical-tf2-geometry-msgs = "*"
+ros-lyrical-rosbag2 = "*"
+ros-lyrical-launch-testing = "*"
+ros-lyrical-turtlesim = "*"
+ros-lyrical-sensor-msgs = "*"
+ros-lyrical-geometry-msgs = "*"
+ros-lyrical-nav-msgs = "*"
+ros-lyrical-diagnostic-msgs = "*"
+ros-lyrical-rosidl-generator-rs = "*"
+
+[pypi-dependencies]
+colcon-cargo = "*"
+colcon-ros-cargo = "*"

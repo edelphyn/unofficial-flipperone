@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tool schemas for the Flipper One assistant (Kali Linux on RK3576).
+"""Tool schemas for the Flipper One assistant (Debian 13 "trixie" on RK3576, like Flipper OS).
 
 Hardware grounding: https://docs.flipper.net/one/general/tech-specs and
 https://docs.flipper.net/one/hardware/m2-port/modules (fetched 2026-11-30).
@@ -37,13 +37,14 @@ GENERAL = [
        ["query"]),
     fn("fetch_url", "Fetch a web page and return its main text.", {"url": S}, ["url"]),
     # Same semantics as the former run_shell: any bash command line, as root.
-    fn("linux_command", "Run any shell command line on the Flipper One (Kali Linux, bash). "
-       "Pipes and scripts allowed. Prefer kali_tool for a single security tool. Long output is "
+    fn("linux_command", "Run any shell command line on the Flipper One (Debian 13, bash, as root). "
+       "Pipes and scripts allowed. Prefer security_tool for a single security tool. Long output is "
        "truncated and saved to a file.",
        {"command": S, "timeout_s": {"type": "integer", "description": "Default 30, max 600"}},
        ["command"]),
-    fn("kali_tool", "Run a Kali Linux security tool (nmap, tshark, tcpdump, binwalk, "
-       "aircrack-ng, sqlmap...). Long output is truncated and saved to a file.",
+    fn("security_tool", "Run one security tool (nmap, tshark, tcpdump, binwalk, aircrack-ng, "
+       "sqlmap...). Tools come from Debian's repositories; if one is missing the result says which "
+       "package to install. Long output is truncated and saved to a file.",
        {"tool": {"type": "string", "description": "Executable name, e.g. nmap"},
         "args": {"type": "string", "description": "Arguments, shell-quoted"},
         "timeout_s": {"type": "integer", "description": "Default 60, max 3600"}},
@@ -53,11 +54,32 @@ GENERAL = [
        {"tool": S, "detail": {"type": "string", "enum": ["brief", "full"]},
         "grep": {"type": "string", "description": "full: only lines matching this regex"}},
        ["tool"]),
+    fn("write_file", "Create or overwrite a text file (source code, config, script) with exactly "
+       "this content; parent folders are created. Read files with linux_command (cat, sed -n).",
+       {"path": {"type": "string", "description": "Absolute, or relative to the home directory"},
+        "content": {"type": "string", "description": "The complete file content"},
+        "append": {"type": "boolean", "description": "Add to the end instead of overwriting"}},
+       ["path", "content"]),
+    fn("edit_file", "Change part of a text file: replace old_text (exact match, including "
+       "indentation; must occur once unless replace_all) with new_text. Returns the edited lines.",
+       {"path": S, "old_text": S, "new_text": S,
+        "replace_all": {"type": "boolean", "description": "Replace every occurrence"}},
+       ["path", "old_text", "new_text"]),
 ]
 
 # On-device knowledge base (tools/knowledge.py): SQLite FTS5 over man pages, tldr, Flipper
 # docs, CVE records, plus notes the assistant saves. Keyword (BM25) search, so exact terms work.
 KNOWLEDGE = [
+    # Static checks only: links are never visited, files never opened or run. Pages are fetched
+    # once without running scripts when given a URL.
+    fn("inspect_suspicious", "Check a suspicious email, link, web page or file for phishing and "
+       "malware warning signs (sender and authentication, look-alike domains, forms, macros, "
+       "auto-run actions, disguised file types). Static checks only; nothing is opened or run.",
+       {"kind": {"type": "string", "enum": ["email", "url", "page", "file"]},
+        "target": {"type": "string", "description": "email: the raw message (headers and body) or "
+                   "a path to an .eml file; url: the link; page: a URL or a saved .html path; "
+                   "file: a path on the device"}},
+       ["kind", "target"]),
     fn("knowledge", "Search the on-device knowledge base (man pages, tldr, Flipper docs, CVE "
        "records, US ham radio exam questions and FCC Part 97 rules, saved notes) for exact reference details, or save a finding as a note for "
        "later. Search before answering detailed questions you are unsure about.",

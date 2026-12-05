@@ -1,0 +1,169 @@
+# The lab "Flipper One": Debian 13 (trixie) like Flipper OS (flipperone-linux-build-scripts,
+# debian-rk3576-ospack.yaml: suite trixie + trixie-backports). Command-line part of the stock
+# package list; desktop/GPU/firmware packages left out (no display or radios in the lab).
+# The real device is arm64; the lab is amd64 (architecture names are rewritten at mix time).
+#
+# Targets:
+#   stock   the stock image: no security tools. apt works against the lab mirror (below), so
+#           "sudo apt install nmap" runs for real with genuine output, offline.
+#   tools   stock + the security tools a user installs from Debian (normal conversations)
+#   mirror  a partial Debian mirror (exactly the packages "tools" adds), served in the lab as
+#           deb.debian.org / security.debian.org, signed with a lab-only key that replaces the
+#           Debian archive key inside the lab images only.
+#   podman build --target stock  -t localhost/flab-deb-stock lab/debian
+#   podman build --target tools  -t localhost/flab-deb       lab/debian
+#   podman build --target mirror -t localhost/flab-mirror    lab/debian
+#   podman build --target phish  -t localhost/flab-deb-phish lab/debian   (phishing data)
+#   podman build --target code   -t localhost/flab-code --build-context flipctl=data/ref/flipper-repos/flipctl-slint lab/debian
+#   podman build --target ros    -t localhost/flab-ros       lab/debian   (ROS 2 data)
+
+FROM docker.io/library/debian:trixie AS base
+ENV DEBIAN_FRONTEND=noninteractive
+RUN printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie trixie-updates\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n\nTypes: deb\nURIs: http://deb.debian.org/debian-security\nSuites: trixie-security\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+      > /etc/apt/sources.list.d/debian.sources \
+ && echo 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] http://deb.debian.org/debian trixie-backports main' \
+      > /etc/apt/sources.list.d/trixie-backports.list \
+ && rm -f /etc/apt/apt.conf.d/docker-clean
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      acl adduser alsa-utils avahi-daemon bash-completion bc bluez bsdextrautils bsdmainutils \
+      btrfs-progs build-essential busybox ca-certificates cec-utils curl device-tree-compiler \
+      dmidecode dnsmasq-base e2fsprogs evtest file fio fuse3 gcc git gpiod htop i2c-tools \
+      inetutils-telnet iperf3 iproute2 iptables iputils-ping iw jq less libqmi-utils \
+      libusb-1.0-0-dev links lm-sensors locales lshw lsof make mc modemmanager nano nftables \
+      nodejs openssh-server p7zip pciutils pv python3 python3-evdev python3-pandas \
+      python3-plotly rfkill rsync samba sox strace stress-ng sudo sysstat systemd \
+      traceroute udev unzip upower usbip usbutils util-linux-extra v4l-utils vim-tiny wget \
+      wireless-regdb wpasupplicant zstd man-db manpages procps \
+ && apt-get install -y --no-install-recommends -t trixie-backports cargo rustc libstd-rust-dev \
+ && mandb -q || true
+# Flipper OS has a normal account /home/user with sudo; the assistant's shell runs as root.
+RUN useradd -m -s /bin/bash -G sudo user
+WORKDIR /root
+
+# Security tools from Debian's own repositories (none of these come with the stock image).
+# Not packaged in Debian: nikto, enum4linux(-ng), exploitdb/searchsploit, netexec, responder,
+# impacket scripts.
+ARG SECURITY="nmap masscan tshark binwalk binutils bind9-dnsutils whois openssl sslscan whatweb \
+  gobuster ffuf dirb smbclient netcat-openbsd hydra arp-scan netdiscover hping3 \
+  mosquitto-clients redis-tools tnftp openssh-client wireless-tools can-utils gdb ltrace xxd \
+  squashfs-tools libimage-exiftool-perl liblnk-utils sqlmap john hashcat aircrack-ng nbtscan \
+  onesixtyone snmp wfuzz testssl.sh"
+
+FROM base AS mirrorbuild
+ARG SECURITY
+RUN apt-get install -y --no-install-recommends apt-utils gnupg xz-utils \
+ && rm -f /var/cache/apt/archives/*.deb \
+ && echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections \
+ && apt-get install -y --download-only --no-install-recommends $SECURITY
+# Lay the packages out like Debian (pool/main/<letter>/<source>/), index and sign them.
+COPY build_mirror.sh /build_mirror.sh
+RUN bash /build_mirror.sh /srv/mirror
+
+FROM docker.io/library/debian:trixie-slim AS mirror
+RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -rf /var/lib/apt/lists/*
+COPY --from=mirrorbuild /srv/mirror /srv/mirror
+WORKDIR /srv/mirror
+CMD ["python3", "-m", "http.server", "80", "--bind", "0.0.0.0"]
+
+FROM base AS stock
+COPY --from=mirrorbuild /srv/lab-archive-keyring.gpg /usr/share/keyrings/debian-archive-keyring.gpg
+RUN rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin && mkdir -p /var/lib/apt/lists/partial
+
+FROM base AS toolsbase
+ARG SECURITY
+RUN echo "wireshark-common wireshark-common/install-setuid boolean false" | debconf-set-selections \
+ && apt-get install -y --no-install-recommends $SECURITY && mandb -q || true
+
+# tools + the helpers inspect_suspicious uses that Debian doesn't package (the Flipper One
+# assistant runtime ships the same): oletools (PyPI, BSD) in its own venv, Didier Stevens'
+# pdfid and pdf-parser (public domain). exiftool and lnkinfo come from Debian.
+FROM toolsbase AS phish
+RUN apt-get install -y --no-install-recommends python3-venv \
+ && python3 -m venv /opt/flipper-assistant/venv \
+ && /opt/flipper-assistant/venv/bin/pip install --no-cache-dir oletools==0.60.2 \
+ && for t in olevba oleid mraptor rtfobj oleobj msodde; do ln -s /opt/flipper-assistant/venv/bin/$t /usr/local/bin/$t; done \
+ && curl -fsSL -o /usr/local/bin/pdfid https://raw.githubusercontent.com/DidierStevens/DidierStevensSuite/master/pdfid.py \
+ && curl -fsSL -o /usr/local/bin/pdf-parser https://raw.githubusercontent.com/DidierStevens/DidierStevensSuite/master/pdf-parser.py \
+ && sed -i '1s|.*|#!/usr/bin/env python3|' /usr/local/bin/pdfid /usr/local/bin/pdf-parser \
+ && chmod +x /usr/local/bin/pdfid /usr/local/bin/pdf-parser
+COPY --from=mirrorbuild /srv/lab-archive-keyring.gpg /usr/share/keyrings/debian-archive-keyring.gpg
+RUN rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/cache/apt/archives/*.deb \
+ && mkdir -p /var/lib/apt/lists/partial
+
+FROM toolsbase AS tools
+COPY --from=mirrorbuild /srv/lab-archive-keyring.gpg /usr/share/keyrings/debian-archive-keyring.gpg
+RUN rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/cache/apt/archives/*.deb \
+ && mkdir -p /var/lib/apt/lists/partial
+
+# Coding lab: the tools image plus the compilers and runtimes a developer installs from Debian
+# (Rust from trixie-backports, as on Flipper OS), so generated code is compiled and run for real.
+FROM toolsbase AS code
+RUN apt-get install -y --no-install-recommends \
+      clang clang-format clang-tidy cmake ninja-build valgrind pkg-config golang-go npm shellcheck \
+      python3-pytest python3-venv python3-pip python3-numpy python3-serial python3-smbus2 \
+      python3-requests libssl-dev libgpiod-dev libi2c-dev libusb-1.0-0-dev \
+ && apt-get install -y --no-install-recommends -t trixie-backports rustfmt rust-clippy
+# Web: headless Chromium (render a page at the panel's 256x144, dump the DOM after scripts run),
+# Node.js packages installed globally (NODE_PATH; `npm link <pkg>` in a project, no downloads).
+# FlipCTL: D-Bus (session bus + python-dbusmock's NetworkManager/ModemManager/systemd mocks),
+# protobuf, Debian packaging, and Flipper's flipctl-slint source (MIT; build context "flipctl")
+# with every crate its workspace and apps need pre-fetched and the hello app's tests built.
+RUN apt-get install -y --no-install-recommends \
+      chromium fonts-dejavu-core dbus dbus-daemon python3-dbus python3-gi gir1.2-glib-2.0 \
+      python3-dbusmock protobuf-compiler python3-protobuf libprotobuf-dev devscripts debhelper \
+      dpkg-dev fakeroot lintian squashfs-tools libwayland-dev libxkbcommon-dev libfontconfig-dev \
+      libudev-dev libinput-dev libdrm-dev \
+ && npm install -g --no-fund --no-audit jsdom typescript esbuild eslint prettier express ws \
+      react react-dom preact htm
+ENV NODE_PATH=/usr/local/lib/node_modules CARGO_HOME=/opt/cargo
+COPY --from=flipctl . /opt/flipctl-slint
+# A crate cache for Rust work beyond flipctl (D-Bus, async, serde, CLI, protobuf, GPIO).
+RUN mkdir -p /opt/crate-cache/src && cd /opt/crate-cache && printf '%s\n' '[package]' 'name = "crate-cache"' \
+      'version = "0.1.0"' 'edition = "2021"' '[dependencies]' 'zbus = "5"' 'tokio = { version = "1", features = ["full"] }' \
+      'serde = { version = "1", features = ["derive"] }' 'serde_json = "1"' 'toml = "0.9"' 'anyhow = "1"' \
+      'thiserror = "2"' 'clap = { version = "4", features = ["derive"] }' 'prost = "0.14"' 'gpiocdev = "0.7"' \
+      'nix = { version = "0.30", features = ["fs", "ioctl"] }' 'log = "0.4"' 'env_logger = "0.11"' \
+      '[build-dependencies]' 'prost-build = "0.14"' > Cargo.toml && echo 'fn main() {}' > src/main.rs \
+ && cargo build -q 2>&1 | tail -5
+RUN cd /opt/flipctl-slint && cargo fetch -q \
+ && for d in apps/*/; do (cd "$d" && cargo fetch -q) || echo "fetch failed: $d"; done \
+ && cd apps/hello && cargo test -q 2>&1 | tail -5
+ENV CARGO_NET_OFFLINE=true GOFLAGS=-mod=mod GOPROXY=off
+# Script apps (*.fap.py / *.fap.js) run on Flipper's own flipctl modules with a headless Slint
+# stand-in that takes scripted keys and prints each frame as text: `flipctl-run app.fap.py run,ok`.
+COPY flipctl-headless /opt/flipctl-headless
+# jsdom 27+ needs Node 22; Debian 13 ships Node 20, so pin the last line that supports it
+# flipper-dbus: a private system bus with NetworkManager/ModemManager/systemd/logind/UPower mocks
+RUN install -m 755 /opt/flipctl-headless/flipctl-run /opt/flipctl-headless/flipper-dbus /usr/local/bin/ \
+ && install -m 644 /opt/flipctl-headless/system-local.conf /etc/dbus-1/system-local.conf \
+ && npm install -g --no-fund --no-audit jsdom@26
+ENV PYTHONPATH=/opt/flipctl-headless/python:/opt/flipctl-slint/apps/python-runtime \
+    NODE_PATH=/usr/local/lib/node_modules:/opt/flipctl-headless/node:/opt/flipctl-slint/apps/js-runtime
+COPY --from=mirrorbuild /srv/lab-archive-keyring.gpg /usr/share/keyrings/debian-archive-keyring.gpg
+RUN rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/cache/apt/archives/*.deb \
+ && mkdir -p /var/lib/apt/lists/partial
+
+# ROS 2 lab: stock Flipper OS + ROS 2 Lyrical from RoboStack (pixi workspace /opt/robostack) with
+# rclpy, rclcpp and rclrs (built from ros2-rust with Debian's backports Rust). Crates are cached so
+# new Rust packages build offline (the lab has no network).
+FROM base AS ros
+SHELL ["/bin/bash", "-c"]
+RUN curl -fsSL https://pixi.sh/install.sh | PIXI_HOME=/usr/local PIXI_NO_PATH_UPDATE=1 bash
+COPY robostack/pixi.toml /opt/robostack/pixi.toml
+RUN cd /opt/robostack && pixi install && pixi clean cache -y >/dev/null 2>&1 || true
+ENV CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH
+RUN cargo install cargo-ament-build
+RUN eval "$(pixi shell-hook --manifest-path /opt/robostack)" \
+ && mkdir -p /opt/ros2_rust_ws/src && cd /opt/ros2_rust_ws/src \
+ && git clone --depth 1 https://github.com/ros2-rust/ros2_rust.git && cd /opt/ros2_rust_ws \
+ && colcon build --packages-up-to rclrs 2>&1 | tail -25 && test -f install/setup.bash
+RUN eval "$(pixi shell-hook --manifest-path /opt/robostack)" && source /opt/ros2_rust_ws/install/setup.bash \
+ && mkdir -p /opt/rclrs_examples_ws/src && cd /opt/rclrs_examples_ws \
+ && git clone --depth 1 https://github.com/ros2-rust/examples.git src/examples \
+ && colcon build 2>&1 | tail -15 \
+ && cp /opt/rclrs_examples_ws/.cargo/config.toml /opt/cargo/config.toml
+ENV CARGO_NET_OFFLINE=true
+RUN printf '%s\n' 'eval "$(pixi shell-hook --manifest-path /opt/robostack)"' \
+      '[ -f /opt/ros2_rust_ws/install/setup.bash ] && source /opt/ros2_rust_ws/install/setup.bash' > /etc/profile.d/ros.sh
+COPY --from=mirrorbuild /srv/lab-archive-keyring.gpg /usr/share/keyrings/debian-archive-keyring.gpg
+RUN rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin && mkdir -p /var/lib/apt/lists/partial

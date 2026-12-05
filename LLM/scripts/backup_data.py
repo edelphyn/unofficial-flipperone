@@ -2,7 +2,8 @@
 """Back up the generated training data to the private Hugging Face dataset repo.
 
 Uploads only small, hard-to-regenerate files: generated conversations and their rejected
-conversations (data/gen/*.jsonl), rejection reports, the tool definitions they were made with,
+conversations (data/gen/*.jsonl), the other teacher-made data (data/teach, data/gen_phish),
+rejection reports, the tool definitions they were made with,
 and the project code (scripts, runtime tools, lab definition, docs, model-card drafts).
 No models, no knowledge base, no Flipper docs, no firmware images, and not the raw Flipper Zero
 transcripts (personal file names). Unchanged files are skipped by the Hub.
@@ -43,17 +44,24 @@ def backup(api):
     api.upload_file(path_or_fileobj=README.encode(), path_in_repo="README.md", repo_id=REPO,
                     repo_type="dataset", commit_message="README")
     api.upload_folder(folder_path=ROOT / "data/gen", path_in_repo="gen", repo_id=REPO, repo_type="dataset",
-                      allow_patterns=["*.jsonl", "reports/*.md"],
+                      allow_patterns=["*.jsonl", "reports/*.md"], delete_patterns=["*.jsonl", "reports/*.md"],
                       commit_message=f"backup {time.strftime('%Y-%m-%d %H:%M')}")
+    # Other teacher-made data: style variants, short Q&A, ham explanations, phishing checks.
+    for sub in ("teach", "gen_phish"):
+        if (ROOT / "data" / sub).is_dir() and any((ROOT / "data" / sub).glob("*.jsonl")):
+            api.upload_folder(folder_path=ROOT / "data" / sub, path_in_repo=sub, repo_id=REPO,
+                              repo_type="dataset", allow_patterns=["*.jsonl"], delete_patterns=["*.jsonl"],
+                              commit_message=f"backup {sub} {time.strftime('%Y-%m-%d %H:%M')}")
     api.upload_folder(folder_path=ROOT / "data/tools", path_in_repo="tools", repo_id=REPO, repo_type="dataset",
                       allow_patterns=["tools.json", "result_formats.json", "build_tools.py"],
                       commit_message="tool definitions")
     api.upload_folder(folder_path=ROOT, path_in_repo="code", repo_id=REPO, repo_type="dataset",
                       allow_patterns=["scripts/*.py", "scripts/*.sh", "tools/*.py", "lab/*.sh",
-                                      "lab/kali/**", "lab/targets/**", "docs/**", "release/cards/**",
+                                      "lab/debian/**", "lab/targets/**", "docs/**", "release/cards/**",
                                       "data/ref/flipper_zero_formats.md", "data/ref/flipper_zero_cli.md",
                                       "runs/eval/*/report.json", "runs/quant/results.json"],
                       ignore_patterns=["**/__pycache__/**", "**/*.pyc"],
+                      delete_patterns=["**"],  # files deleted locally go from the snapshot too
                       commit_message=f"code snapshot {time.strftime('%Y-%m-%d %H:%M')}")
     n = sum(1 for _ in (ROOT / "data/gen").glob("*.jsonl"))
     print(f"[backup] {time.strftime('%H:%M')} uploaded {n} jsonl files to {REPO} in {time.time() - t:.0f}s",

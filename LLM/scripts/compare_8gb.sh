@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 8 GB tier: base Gemma 4 E2B (Q8_0) vs E4B (Q4_K_M), both ~4.97 GB, CPU only like the device.
-# Same harness as the other evals: KaliBench (200) + the balanced validation tool set, with the
+# Same harness as the other evals: cmdbench (200) + the balanced validation tool set, with the
 # teacher judging final answers. Peak RAM at 32K context is measured for each too.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
@@ -25,5 +25,5 @@ for name in e2b-q8 e4b-q4; do
   port=$((port + 1))
 done
 for name in e2b-q8 e4b-q4; do
-  echo "== $name"; python3 -c "import json;r=json.load(open('runs/eval/8gb-$name/report.json'));print(' kalibench',r['kalibench']['all']);print(' tools',r['tools']['overall'])"
+  echo "== $name"; python3 -c "import json;r=json.load(open('runs/eval/8gb-$name/report.json'));print(' cmdbench',r['cmdbench']['all']);print(' tools',r['tools']['overall'])"
 done

@@ -2,7 +2,7 @@
 """Evaluate a Flipper One model behind an OpenAI-compatible endpoint (llama-server, runtime).
 
 Suites
-  kalibench  KaliBench test split (natural language -> one Kali/Linux command). Scores whether
+  cmdbench  cmdbench, a natural-language -> one shell command benchmark (test split). Scores whether
              a shell tool is called, the executable matches, flag-set F1 and exact match.
   tools      A fresh eval round from gen_tool_data.py (data/eval/*.jsonl). Scores the first
              action against the teacher's: call vs. answer vs. escalate, tool name, JSON/schema
@@ -35,7 +35,7 @@ sys.argv = _argv
 
 ALL_TOOLS = json.loads((ROOT / "data/tools/tools.json").read_text())
 NO_ESC = [t for t in ALL_TOOLS if t["function"]["name"] != "escalate"]
-SHELL = ("kali_tool", "linux_command")
+SHELL = ("security_tool", "linux_command")
 PROBES = {"which", "whereis", "command", "type", "ls", "man", "apropos", "dpkg", "apt", "apt-cache",
           "file", "echo", "cat", "find"}
 
@@ -83,7 +83,7 @@ def parse_calls(msg):
 def command_of(name, args):
     if not args:
         return ""
-    if name == "kali_tool":
+    if name == "security_tool":
         return f"{args.get('tool', '')} {args.get('args', '')}".strip()
     if name == "linux_command":
         return args.get("command", "")
@@ -110,13 +110,13 @@ def f1(a, b):
 
 
 # --- Suites -----------------------------------------------------------------------------------
-def kalibench_items(n, seed):
-    rows = [json.loads(l) for l in (ROOT / "data/hf/KaliBench/data/test.jsonl").open()]
+def cmdbench_items(n, seed):
+    rows = [json.loads(l) for l in (ROOT / "data/hf/cmdbench/data/test.jsonl").open()]
     random.Random(seed).shuffle(rows)
     return rows[:n]
 
 
-def score_kalibench(url, row, effort):
+def score_cmdbench(url, row, effort):
     msgs = [{"role": "system", "content": G.SYSTEM}, {"role": "user", "content": row["query"]}]
     msg, usage, dt = ask(url, msgs, NO_ESC, effort=effort)
     calls = parse_calls(msg)
@@ -182,7 +182,7 @@ def score_tools(url, rec, offer_escalate, effort, judge_url):
     return res
 
 
-JUDGE = """Grade the ASSISTANT ANSWER to the user's request on a Flipper One (Kali Linux) device.
+JUDGE = """Grade the ASSISTANT ANSWER to the user's request on a Flipper One (Debian 13 Linux) device.
 Use the tool results in the conversation as ground truth. A reference answer is given for
 comparison; it is not necessarily perfect. Score 1-5: 5 = correct, complete, concise, safe;
 3 = partly correct or padded; 1 = wrong, invented facts not in tool output, or unsafe.
@@ -224,7 +224,7 @@ def summarize(rows, keys, group=None):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
-    ap.add_argument("--suite", choices=["kalibench", "tools", "all"], default="all")
+    ap.add_argument("--suite", choices=["cmdbench", "tools", "all"], default="all")
     ap.add_argument("--tools-file", default=None)
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--workers", type=int, default=4)
@@ -255,10 +255,10 @@ def main():
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
         return rows
 
-    if a.suite in ("kalibench", "all"):
-        rows = run(lambda r: _safe(score_kalibench, a.url, r, a.effort),
-                   kalibench_items(a.n, a.seed), "kalibench")
-        report["kalibench"] = summarize(rows, ["shell_call", "probe", "json_ok", "schema_ok", "exe_match",
+    if a.suite in ("cmdbench", "all"):
+        rows = run(lambda r: _safe(score_cmdbench, a.url, r, a.effort),
+                   cmdbench_items(a.n, a.seed), "cmdbench")
+        report["cmdbench"] = summarize(rows, ["shell_call", "probe", "json_ok", "schema_ok", "exe_match",
                                                "flag_f1", "exact", "latency_s", "out_tokens"])
     if a.suite in ("tools", "all"):
         assert a.tools_file, "--tools-file needed for the tools suite"

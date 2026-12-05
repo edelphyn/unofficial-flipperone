@@ -1,0 +1,15 @@
+#!/bin/sh
+# flipctl-run APP [KEYS] : run a FlipCTL script app headless and print its frames as text.
+#   flipctl-run hello.fap.py run,run,down,ok,escape
+#   flipctl-run clock.fap.js wait:3          (FLIPCTL_RUN_S: seconds to keep running after the keys)
+# The runtime comes from the manifest block's `runtime`, else the file extension (py / js).
+[ $# -ge 1 ] || { echo "usage: flipctl-run APP [KEYS]" >&2; exit 2; }
+app=$1
+export FLIPCTL_KEYS="${2:-${FLIPCTL_KEYS:-}}"
+rt=$(head -c 4096 "$app" | sed -n 's/^[#/ -]*runtime *= *"\([a-z]*\)".*/\1/p' | head -n1)
+[ -n "$rt" ] || rt=${app##*.}
+case "$rt" in
+  py|python) exec timeout --kill-after=3 60 python3 "$app" ;;
+  js|node|javascript) exec timeout --kill-after=3 60 node "$app" ;;
+  *) echo "flipctl-run: no runtime for '$rt' in the lab (python and node only)" >&2; exit 2 ;;
+esac

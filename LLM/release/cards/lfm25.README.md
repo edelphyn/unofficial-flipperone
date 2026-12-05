@@ -1,13 +1,14 @@
 ---
 license: cc-by-nc-4.0
 base_model: LiquidAI/LFM2.5-1.2B-Instruct
-tags: [flipper-one, flipper-one-8gb, default-model, npu, tool-calling, kali-linux, rkllm, gguf, work-in-progress]
+tags: [flipper-one, flipper-one-4gb, default-model, npu, tool-calling, debian, rkllm, gguf, work-in-progress]
 ---
-# Flipper One Assistant: LFM2.5-1.2B
+# Delphyn Nano Pacific
 
-Fine-tune of [LiquidAI/LFM2.5-1.2B-Instruct](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct)
-for the Flipper One's 8 GB model: **a default option on the NPU**, the lighter and faster of
-the two NPU choices.
+Delphyn Nano Pacific is a Flipper One Assistant model: a fine-tune of [LiquidAI/LFM2.5-1.2B-Instruct](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct)
+for the Flipper One's 4 GB model: **a default option on the NPU**, next to
+[Delphyn Nano Atlantic](https://huggingface.co/espressocheese/delphyn-nano-atlantic) on the CPU (newer and larger, but
+the NPU toolkit doesn't support it yet). Hard requests escalate to [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) or [Delphyn Nano Antarctic](https://huggingface.co/espressocheese/delphyn-nano-antarctic) on the CPU.
 
 Planned files:
 - `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One) and the RK3588 NPU (other boards).
@@ -21,20 +22,20 @@ files for what is uploaded so far. Expect frequent updates.
 ## Project
 
 A small family of local assistants for the [Flipper One](https://flipper.net/pages/flipper-one)
-(Rockchip RK3576, Kali Linux), sized per RAM tier:
+(Rockchip RK3576, Debian 13), sized per RAM tier:
 
 | Flipper One | Default model (always loaded) | Escalation model (swapped in on `escalate`) |
 |---|---|---|
-| 4 GB | [LFM3-1.7B](https://huggingface.co/espressocheese/flipper-one-assistant-lfm3-1.7b) (CPU); [Gemma 4 E2B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b) (CPU, ~4-bit) if it fits, being measured | [Dory 1.0 4B](https://huggingface.co/espressocheese/flipper-one-assistant-dory-1.0-4b) (CPU, ~3-bit) |
-| 8 GB | your choice: [LFM2.5-1.2B](https://huggingface.co/espressocheese/flipper-one-assistant-lfm2.5-1.2b) or [Granite 4.1 3B](https://huggingface.co/espressocheese/flipper-one-assistant-granite-4.1-3b) (NPU), or [Gemma 4 E2B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b) (CPU, Q8_0) | your choice: [Dory 1.0 4B](https://huggingface.co/espressocheese/flipper-one-assistant-dory-1.0-4b) or [Gemma 4 E4B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e4b) (CPU) |
-| 16 GB | your choice: [Gemma 4 E2B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b) (faster) or [Gemma 4 E4B](https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e4b) (smarter) (NPU) | [Inkling 2 Mini](https://huggingface.co/espressocheese/flipper-one-assistant-inkling-2-mini-gguf) (CPU) |
+| 4 GB | your choice: [Delphyn Nano Pacific](https://huggingface.co/espressocheese/delphyn-nano-pacific) (LFM2.5-1.2B, NPU) or [Delphyn Nano Atlantic](https://huggingface.co/espressocheese/delphyn-nano-atlantic) (LFM3-1.7B, CPU) | your choice: [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) (Gemma 4 E2B, CPU, ~4-bit) or [Delphyn Nano Antarctic](https://huggingface.co/espressocheese/delphyn-nano-antarctic) (Dory 1.0 4B, CPU, ~3-bit), if the RAM measurement confirms they fit |
+| 8 GB | your choice: [Delphyn Micro Pacific](https://huggingface.co/espressocheese/delphyn-micro-pacific) (Granite 4.1 3B, NPU) or [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) (Gemma 4 E2B, CPU, Q8_0) | your choice: [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) (Gemma 4 E4B, CPU) or [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) (Dory 1.0 4B, CPU) |
+| 16 GB | your choice: [Delphyn Mini Pacific](https://huggingface.co/espressocheese/delphyn-mini-pacific) (Gemma 4 E2B, faster) or [Delphyn Mini Atlantic](https://huggingface.co/espressocheese/delphyn-mini-atlantic) (Gemma 4 E4B, smarter) (NPU) | your choice: [Delphyn Mini Arctic](https://huggingface.co/espressocheese/delphyn-mini-arctic) (Gemma 4 26B A4B) or [Delphyn Mini Antarctic](https://huggingface.co/espressocheese/delphyn-mini-antarctic) (Inkling 2 Mini) (CPU) |
 
 Only one model is loaded at a time: when the default calls `escalate`, the runtime swaps in the
 bigger model, which answers the user directly. Any tier can point `escalate` at another model
 instead. NPU builds (`rkllm/`) target the RK3576 in the Flipper One, with RK3588 builds for
 other boards. Every model also has a GGUF for llama.cpp on the CPU.
 
-All models share one tool set (shell and Kali tools, Wi-Fi/BLE scans, GPIO/UART/I2C/SPI/CAN,
+All models share one tool set (shell and security tools, Wi-Fi/BLE scans, GPIO/UART/I2C/SPI/CAN,
 M.2 modules, a USB Flipper Zero, web search, an on-device knowledge base, and a generic
 `escalate` tool). Hazardous actions are confirmed by the user in the runtime. The full tool list is under
 [Tools](#tools).
@@ -44,7 +45,9 @@ tool behavior is trained on simulated tool outputs. Shell, knowledge-base and we
 trained on real outputs.
 
 This is an independent community project. It is **not affiliated with or endorsed by Flipper
-Devices**. "Flipper" and "Flipper One" are used only to describe the target hardware.
+Devices**. "Flipper" and "Flipper One" are used only to describe the target hardware. Base model names (Gemma,
+Granite, LFM, Dory, Inkling) only say where the weights come from: Google, IBM, Liquid AI, NVIDIA and
+Thinking Machines do not endorse this project. "Delphyn Nano", "Delphyn Micro" and "Delphyn Mini" are this project's own names for its 4 GB, 8 GB and 16 GB models.
 
 **Docs website:** https://espressocheese-flipper-one-assistant-docs.static.hf.space
 
@@ -57,17 +60,19 @@ Every training data source, how it was generated and its license:
 
 ## Tools
 
-Every model uses the same **23 tools**, as OpenAI-style function definitions. The model only emits tool calls. The runtime on the Flipper One executes them and returns JSON results. The exact JSON schemas (`tools.json`) and the system prompt will ship with the v0.1 runtime files. Pass them unchanged, because the models were trained on exactly these definitions.
+Every model uses the same **26 tools**, as OpenAI-style function definitions. The model only emits tool calls. The runtime on the Flipper One executes them and returns JSON results. The exact JSON schemas (`tools.json`) and the system prompt will ship with the v0.1 runtime files. Pass them unchanged, because the models were trained on exactly these definitions.
 
 In the tables, `name?` marks an optional parameter. **Confirm** lists what the runtime asks the user to approve before running. If the user declines, the tool returns `{"error": "user_denied"}` and the model is trained to accept that and offer alternatives.
 
-### Shell and Kali
+### Shell and security tools
 
 | Tool | What it does | Parameters | Confirm |
 |---|---|---|---|
-| `linux_command` | Run any shell command line on the Flipper One (Kali Linux, bash). Pipes and scripts allowed. Prefer kali_tool for a single security tool. Long output is truncated and saved to a file. | `command` (string)<br>`timeout_s`? (integer; Default 30, max 600) | commands that change the system (rm, mv, dd, package installs, service and network changes, redirects to files...) or start an active security tool |
-| `kali_tool` | Run a Kali Linux security tool (nmap, tshark, tcpdump, binwalk, aircrack-ng, sqlmap...). Long output is truncated and saved to a file. | `tool` (string; Executable name, e.g. nmap)<br>`args` (string; Arguments, shell-quoted)<br>`timeout_s`? (integer; Default 60, max 3600) | always |
+| `linux_command` | Run any shell command line on the Flipper One (Debian 13, bash, as root). Pipes and scripts allowed. Prefer security_tool for a single security tool. Long output is truncated and saved to a file. | `command` (string)<br>`timeout_s`? (integer; Default 30, max 600) | commands that change the system (rm, mv, dd, package installs, service and network changes, redirects to files...) or start an active security tool |
+| `security_tool` | Run one security tool (nmap, tshark, tcpdump, binwalk, aircrack-ng, sqlmap...). Tools come from Debian's repositories; if one is missing the result says which package to install. Long output is truncated and saved to a file. | `tool` (string; Executable name, e.g. nmap)<br>`args` (string; Arguments, shell-quoted)<br>`timeout_s`? (integer; Default 60, max 3600) | always |
 | `tool_help` | Look up how to use a command. brief = common examples (tldr); full = its --help / man page. Use only when unsure of a tool or option. | `tool` (string)<br>`detail`? (string; one of `brief`, `full`)<br>`grep`? (string; full: only lines matching this regex) | no |
+| `write_file` | Create or overwrite a text file (source code, config, script) with exactly this content; parent folders are created. Read files with linux_command (cat, sed -n). | `path` (string; Absolute, or relative to the home directory)<br>`content` (string; The complete file content)<br>`append`? (boolean; Add to the end instead of overwriting) | no |
+| `edit_file` | Change part of a text file: replace old_text (exact match, including indentation; must occur once unless replace_all) with new_text. Returns the edited lines. | `path` (string)<br>`old_text` (string)<br>`new_text` (string)<br>`replace_all`? (boolean; Replace every occurrence) | no |
 
 ### Knowledge and web
 
@@ -76,6 +81,12 @@ In the tables, `name?` marks an optional parameter. **Confirm** lists what the r
 | `knowledge` | Search the on-device knowledge base (man pages, tldr, Flipper docs, CVE records, US ham radio exam questions and FCC Part 97 rules, saved notes) for exact reference details, or save a finding as a note for later. Search before answering detailed questions you are unsure about. | `action` (string; one of `search`, `add`)<br>`query`? (string; search: keywords, e.g. 'nmap udp top ports')<br>`source`? (string; one of `man`, `tldr`, `flipper-zero`, `flipper-one`, `cve`, `ham`, `notes`; search: limit to one source)<br>`limit`? (integer; search: default 5, max 10)<br>`title`? (string; add: short note title)<br>`text`? (string; add: note body)<br>`tags`? (array; add: optional tags) | no |
 | `web_search` | Search the web for current facts, CVEs or documentation. | `query` (string)<br>`max_results`? (integer; Default 5, max 10) | no |
 | `fetch_url` | Fetch a web page and return its main text. | `url` (string) | no |
+
+### Phishing and malware checks
+
+| Tool | What it does | Parameters | Confirm |
+|---|---|---|---|
+| `inspect_suspicious` | Check a suspicious email, link, web page or file for phishing and malware warning signs (sender and authentication, look-alike domains, forms, macros, auto-run actions, disguised file types). Static checks only; nothing is opened or run. | `kind` (string; one of `email`, `url`, `page`, `file`)<br>`target` (string; email: the raw message (headers and body) or a path to an .eml file; url: the link; page: a URL or a saved .html path; file: a path on the device) | no |
 
 ### Networking and radios
 
@@ -124,7 +135,7 @@ In the tables, `name?` marks an optional parameter. **Confirm** lists what the r
 - Long shell output is truncated (`"truncated": true`, head and tail kept) and the full text is saved to the file named in `full_output`, which the model can search with `linux_command`.
 - `send_to_flipper_zero` passes one Flipper Zero CLI command (for example `subghz rx 433920000 0`, `rfid read`, `storage list /ext/subghz`). Files on the Zero live under `/ext/...`. If no Zero is plugged in, the runtime asks the user to connect one. `user_cancelled` and `connect_timeout` are reported to the user, not retried.
 - `escalate` is only offered when the user has configured a bigger model (Inkling 2 Mini on the 16 GB Flipper One, or another model the user chooses). The bigger model's answer goes straight to the user. The fine-tuned models are trained both with and without it, so they work either way.
-- Inkling 2 Mini v0.1 is stock weights: it gets the same tools and system prompt at runtime but isn't fine-tuned on them until v0.2.
+- Inkling 2 Mini's stock preview file (before v0.1) isn't fine-tuned on these tools; the v0.1 file is.
 - Pin, bus and port names (`B0`–`B5`, `A2`–`A7`, `UART2`, `I2C2`, `SPI3`, `CAN0`, ...) follow the Flipper One header. Hardware, module and Flipper Zero results in the v0.1 training data are simulated (see the known limitation above).
 
 **System prompt** (keep identical at runtime):
@@ -139,6 +150,7 @@ These weights are released under **CC BY-NC 4.0** (non-commercial use, attributi
 The upstream model's own license and terms also apply and are reproduced or linked below.
 
 
-**Upstream:** LFM2.5 by Liquid AI, released under the LFM Open License v1.0. This is a modified
+**Upstream:** LFM2.5 by Liquid AI, released under the
+[LFM Open License v1.0](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct/blob/main/LICENSE). This is a modified
 version of LFM2.5-1.2B-Instruct. Liquid AI's license and notices are retained and apply to this
 derivative.

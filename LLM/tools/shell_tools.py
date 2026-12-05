@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Shell tools for the Flipper One assistant: linux_command, kali_tool, tool_help.
+"""Shell tools for the Flipper One assistant: linux_command, security_tool, tool_help, write_file,
+edit_file.
 
 Implements the result contract in data/tools/result_formats.json. The same code runs on the
-device (LocalExec) and in the training lab (PodmanExec into the flab-kali container), so
+device (LocalExec) and in the training lab (PodmanExec into the flab-deb container), so
 recorded training outputs match what the released models will see.
 
   python3 tools/shell_tools.py --lab linux_command '{"command": "ip -br addr"}'
@@ -37,12 +38,15 @@ class LocalExec:
 
 
 class PodmanExec(LocalExec):
-    """Run inside a lab container (default: flab-kali)."""
-    def __init__(self, container="flab-kali"):
+    """Run inside a lab container (default: flab-deb, the Debian 13 lab Flipper One)."""
+    def __init__(self, container="flab-deb", cpus=None):
         self.c = container
+        # cpus="0-7": run on 8 CPUs like the RK3576 (the lab's fake /proc and /sys say 8; see
+        # lab/debian/fakehw.py), so nproc, make -j and thread pools see the device's count
+        self.pin = ["taskset", "-c", cpus] if cpus else []
 
     def run(self, command, timeout_s):
-        return subprocess.run(["podman", "exec", self.c, "timeout", "--signal=INT",
+        return subprocess.run(["podman", "exec", self.c, *self.pin, "timeout", "--signal=INT",
                                "--kill-after=5", str(timeout_s), "bash", "-c", command],
                               capture_output=True, timeout=timeout_s + 30)
 
@@ -91,14 +95,32 @@ def linux_command(ex, command, timeout_s=30):
     return _shape(ex, p.stdout, p.stderr, p.returncode)
 
 
-def kali_tool(ex, tool, args, timeout_s=60):
+# Command -> Debian package, where the names differ. None = not packaged in Debian.
+DEBIAN_PACKAGE = {"dig": "bind9-dnsutils", "nslookup": "bind9-dnsutils", "host": "bind9-dnsutils",
+                  "exiftool": "libimage-exiftool-perl", "lnkinfo": "liblnk-utils", "nc": "netcat-openbsd",
+                  "ftp": "tnftp", "mosquitto_sub": "mosquitto-clients", "mosquitto_pub": "mosquitto-clients",
+                  "redis-cli": "redis-tools", "snmpwalk": "snmp", "snmpget": "snmp", "aireplay-ng": "aircrack-ng",
+                  "airodump-ng": "aircrack-ng", "airmon-ng": "aircrack-ng", "candump": "can-utils",
+                  "cansend": "can-utils", "i2cdetect": "i2c-tools", "iwconfig": "wireless-tools",
+                  "unsquashfs": "squashfs-tools", "strings": "binutils", "objdump": "binutils",
+                  "readelf": "binutils", "testssl": "testssl.sh", "nikto": None, "enum4linux": None,
+                  "enum4linux-ng": None, "searchsploit": None, "msfconsole": None, "msfvenom": None,
+                  "netexec": None, "nxc": None, "crackmapexec": None, "responder": None}
+
+
+def security_tool(ex, tool, args, timeout_s=60):
     timeout_s = max(1, min(int(timeout_s), 3600))
     if not tool or any(c in tool for c in " ;|&$`'\"<>()"):
         return {"error": "bad_tool", "detail": "tool must be a single executable name"}
     command = f"{tool} {args}".strip()
     which = ex.run(f"command -v {shlex.quote(tool)}", 10)
     if which.returncode != 0:
-        return {"error": "not_installed", "detail": f"{tool} is not installed"}
+        pkg = DEBIAN_PACKAGE.get(tool, tool)
+        if pkg is None:
+            return {"error": "not_installed", "detail": f"{tool} is not installed and is not in Debian's "
+                    "repositories", "debian_package": None}
+        return {"error": "not_installed", "detail": f"{tool} is not installed", "debian_package": pkg,
+                "install": f"apt install {pkg}"}
     try:
         p = ex.run(command, timeout_s)
     except subprocess.TimeoutExpired:
@@ -129,7 +151,70 @@ def tool_help(ex, tool, detail="brief", grep=None):
     return {"error": "not_found", "detail": f"no help available for {tool}"}
 
 
-TOOLS = {"linux_command": linux_command, "kali_tool": kali_tool, "tool_help": tool_help}
+MAX_FILE_CHARS = 200_000  # write_file/edit_file: plain text source files, not binaries
+
+
+def _abs(path):
+    """Relative paths are relative to the home directory, like the shell's working directory."""
+    return path if path.startswith("/") else f"/root/{path}"
+
+
+def _read(ex, path):
+    p = ex.run(f"cat -- {shlex.quote(path)}", 15)
+    return None if p.returncode != 0 else p.stdout.decode("utf-8", errors="replace")
+
+
+def write_file(ex, path, content, append=False):
+    """Creates or overwrites (or appends to) a text file; parent folders are created."""
+    if not path or "\0" in path:
+        return {"error": "bad_path", "detail": "path is empty or invalid"}
+    if len(content) > MAX_FILE_CHARS:
+        return {"error": "too_large", "detail": f"content over {MAX_FILE_CHARS} characters"}
+    path = _abs(path)
+    existed = ex.run(f"test -e {shlex.quote(path)}", 10).returncode == 0
+    data = content.encode()
+    if append and existed:
+        old = _read(ex, path)
+        if old is None:
+            return {"error": "unreadable", "detail": f"cannot read {path} to append"}
+        data = old.encode() + data
+    try:
+        ex.write_file(path, data)
+    except Exception as e:  # noqa: BLE001
+        return {"error": "write_failed", "detail": str(e)[:200]}
+    return {"path": path, "bytes": len(data), "lines": data.count(b"\n") + (0 if data.endswith(b"\n") or not data else 1),
+            "created": not existed, "appended": bool(append and existed)}
+
+
+def edit_file(ex, path, old_text, new_text, replace_all=False):
+    """Replaces exact text in a file. old_text must match exactly (whitespace included) and,
+    unless replace_all, occur exactly once."""
+    path = _abs(path)
+    cur = _read(ex, path)
+    if cur is None:
+        return {"error": "not_found", "detail": f"cannot read {path}"}
+    if not old_text:
+        return {"error": "bad_args", "detail": "old_text is empty"}
+    n = cur.count(old_text)
+    if n == 0:
+        return {"error": "no_match", "detail": "old_text not found (it must match exactly, including indentation)"}
+    if n > 1 and not replace_all:
+        return {"error": "ambiguous", "detail": f"old_text occurs {n} times; add surrounding lines or set replace_all"}
+    new = cur.replace(old_text, new_text) if replace_all else cur.replace(old_text, new_text, 1)
+    try:
+        ex.write_file(path, new.encode())
+    except Exception as e:  # noqa: BLE001
+        return {"error": "write_failed", "detail": str(e)[:200]}
+    # a few lines around the (first) change, numbered, so the result can be checked
+    start = new[: new.find(new_text)].count("\n") if new_text else cur[: cur.find(old_text)].count("\n")
+    lines = new.split("\n")
+    lo, hi = max(0, start - 3), min(len(lines), start + new_text.count("\n") + 4)
+    return {"path": path, "replacements": n if replace_all else 1,
+            "snippet": "\n".join(f"{i + 1:>5}  {lines[i]}" for i in range(lo, hi))}
+
+
+TOOLS = {"linux_command": linux_command, "security_tool": security_tool, "tool_help": tool_help,
+         "write_file": write_file, "edit_file": edit_file}
 
 
 def call(ex, name, args):

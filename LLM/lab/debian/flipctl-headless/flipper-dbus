@@ -1,0 +1,60 @@
+#!/bin/sh
+# flipper-dbus [start|stop|status] : a system D-Bus with mocked services, shaped like a Flipper One,
+# for code that talks to NetworkManager, ModemManager, systemd, logind or UPower (python-dbusmock).
+# NetworkManager: eth0 (wired, connected), eth1 (wired, no cable), wlan0 (Wi-Fi) with access points
+# and a saved network; ModemManager: one LTE modem; systemd: units flipctl/ssh/NetworkManager/
+# ModemManager/bluetooth; UPower: the battery. Mocks are in-memory: state resets on restart.
+set -eu
+case "${1:-start}" in
+  stop) pkill -f "dbusmock --system" 2>/dev/null || true; exit 0 ;;
+  status) busctl --system list --no-pager 2>/dev/null | awk 'NR>1 && $1 !~ /^:/ && $2 != "-" {print $1}'; exit 0 ;;
+esac
+if ! busctl --system status >/dev/null 2>&1; then
+  mkdir -p /run/dbus
+  rm -f /run/dbus/pid
+  dbus-daemon --system --fork
+fi
+if busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1; then
+  echo "flipper-dbus: already running"; exit 0
+fi
+for t in networkmanager modemmanager systemd logind upower; do
+  nohup python3 -m dbusmock --system --template "$t" >"/tmp/dbusmock-$t.log" 2>&1 &
+done
+for i in $(seq 50); do
+  busctl --system status org.freedesktop.NetworkManager >/dev/null 2>&1 \
+    && busctl --system status org.freedesktop.systemd1 >/dev/null 2>&1 \
+    && busctl --system status org.freedesktop.UPower >/dev/null 2>&1 && break
+  sleep 0.1
+done
+python3 - <<'PY'
+import dbus
+bus = dbus.SystemBus()
+mock = lambda name, path: dbus.Interface(bus.get_object(name, path), "org.freedesktop.DBus.Mock")
+nm = mock("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager")
+eth0 = nm.AddEthernetDevice("mock_eth0", "eth0", 100)   # 100 = activated
+nm.AddEthernetDevice("mock_eth1", "eth1", 20)           # 20 = unavailable (no cable)
+wlan = nm.AddWiFiDevice("mock_wlan0", "wlan0", 30)      # 30 = disconnected
+for i, (ssid, mac, freq, strength, sec) in enumerate([
+        ("HomeNet", "3C:84:6A:11:22:33", 5180, 82, 0x100), ("HomeNet", "3C:84:6A:11:22:34", 2437, 64, 0x100),
+        ("CoffeeShop-Guest", "B0:BE:76:44:55:66", 2412, 47, 0x0), ("lab-iot", "00:1A:2B:3C:4D:5E", 2462, 30, 0x100)]):
+    ap = nm.AddAccessPoint(wlan, f"ap{i}", ssid, mac, 2, freq, 54000, strength, sec)
+    if i == 0:
+        home_ap = ap
+nm.AddWiFiConnection(wlan, "HomeNet", "HomeNet", "wpa-psk")  # saved, not connected
+nm.SetGlobalConnectionState(70)  # connected (global)
+mm = mock("org.freedesktop.ModemManager1", "/org/freedesktop/ModemManager1")
+try:
+    mm.AddSimpleModem()
+except dbus.DBusException as e:
+    print("modem mock:", str(e)[:120])
+sd = mock("org.freedesktop.systemd1", "/org/freedesktop/systemd1")
+for u in ("flipctl.service", "ssh.service", "NetworkManager.service", "ModemManager.service",
+          "bluetooth.service", "systemd-timesyncd.service"):
+    sd.AddMockUnit(u)
+up = mock("org.freedesktop.UPower", "/org/freedesktop/UPower")
+try:
+    up.AddDischargingBattery("bq28z620_0", "Flipper One battery", 87.0, 14400)
+except dbus.DBusException as e:
+    print("upower mock:", str(e)[:120])
+print("flipper-dbus: NetworkManager (eth0 eth1 wlan0), ModemManager, systemd, logind, UPower on the system bus")
+PY

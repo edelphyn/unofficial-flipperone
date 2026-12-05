@@ -47,7 +47,7 @@ allows training other models on its outputs. Many hosted APIs (including Anthrop
 OpenAI's) forbid that.
 
 ```bash
-# the lab: a Kali container plus deliberately vulnerable targets on an isolated Podman network
+# the lab: a Debian 13 container plus deliberately vulnerable targets on an isolated Podman network
 lab/lab.sh up
 # the teacher (example)
 llama-server -m <teacher>.gguf --jinja -ngl 99 -c 147456 --parallel 3 --port 8090 -fa on
@@ -149,7 +149,7 @@ llama.cpp/build/bin/llama-quantize qwen-bf16.gguf qwen-Q4_K_M.gguf Q4_K_M
 ```
 
 Rough sizes in use, at 4-bit: 1.5B ≈ 1.2 GB, 3-4B ≈ 2.5-3 GB, 8B ≈ 5.5 GB, plus the KV cache.
-Leave about 1.5 GB for Kali itself.
+Leave about 1.5 GB for the operating system itself.
 
 **NPU (RK3576 / RK3588), RKLLM:** the model's architecture must be supported by the
 rknn-llm toolkit. Qwen, Llama, Gemma, Phi, LFM2 and others are; check the toolkit's list.
@@ -174,7 +174,7 @@ python scripts/eval_harness.py --url http://127.0.0.1:8091 --suite all \
     --tools-file data/eval/round1.jsonl --n 300 --out runs/eval/qwen
 ```
 
-The `kalibench` suite needs the KaliBench test split in `data/hf/KaliBench`. The `tools` suite
+The `cmdbench` suite needs the cmdbench test split in `data/hf/cmdbench`. The `tools` suite
 needs a held-out round that is never trained on. Generate one with a different seed, e.g.
 `gen_tool_data.py --lab --n 300 --seed 999 --out data/eval/round1.jsonl`. The prompt dedup
 keeps it distinct from the training rounds, but `data/eval/` is outside `data/gen/`, so the mix

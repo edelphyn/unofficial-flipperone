@@ -53,7 +53,7 @@ CATEGORY_INTENT = {
 lock = threading.Lock()
 
 PROMPT = """You are reviewing ONE training conversation for a small on-device assistant that runs on a \
-Flipper One (pocket Kali Linux computer). Be strict and specific: bad training data teaches bad habits.
+Flipper One (pocket Debian Linux computer). Be strict and specific: bad training data teaches bad habits.
 
 Context:
 - The assistant's system prompt and tools are below. Shell tools ran for real in an isolated lab; \

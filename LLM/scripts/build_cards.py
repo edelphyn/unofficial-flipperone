@@ -19,8 +19,9 @@ SYSTEM = re.search(r'SYSTEM = \((.*?)\)\n', (ROOT / "scripts/gen_tool_data.py").
 SYSTEM = "".join(re.findall(r'"([^"]*)"', SYSTEM.group(1)))
 
 GROUPS = [
-    ("Shell and Kali", ["linux_command", "kali_tool", "tool_help"]),
+    ("Shell and security tools", ["linux_command", "security_tool", "tool_help", "write_file", "edit_file"]),
     ("Knowledge and web", ["knowledge", "web_search", "fetch_url"]),
+    ("Phishing and malware checks", ["inspect_suspicious"]),
     ("Networking and radios", ["net_info", "wifi_scan", "ble_scan"]),
     ("Header pins and buses", ["gpio_read", "gpio_write", "uart_transfer", "i2c_transfer",
                                "spi_transfer", "can_send", "can_dump"]),
@@ -33,7 +34,7 @@ GROUPS = [
 CONFIRM = {
     "linux_command": "commands that change the system (rm, mv, dd, package installs, service and "
                      "network changes, redirects to files...) or start an active security tool",
-    "kali_tool": "always",
+    "security_tool": "always",
     "gpio_write": "always", "spi_transfer": "always", "can_send": "always",
     "uart_transfer": "when `send` is set",
     "i2c_transfer": "`write`",
@@ -93,8 +94,8 @@ def tools_section():
         "- `escalate` is only offered when the user has configured a bigger model (Inkling 2 Mini on the "
         "16 GB Flipper One, or another model the user chooses). The bigger model's answer goes straight "
         "to the user. The fine-tuned models are trained both with and without it, so they work either way.",
-        "- Inkling 2 Mini v0.1 is stock weights: it gets the same tools and system prompt at runtime but "
-        "isn't fine-tuned on them until v0.2.",
+        "- Inkling 2 Mini's stock preview file (before v0.1) isn't fine-tuned on these tools; the v0.1 "
+        "file is.",
         "- Pin, bus and port names (`B0`–`B5`, `A2`–`A7`, `UART2`, `I2C2`, `SPI3`, `CAN0`, ...) follow the "
         "Flipper One header. Hardware, module and Flipper Zero results in the v0.1 training data are "
         "simulated (see the known limitation above).",
@@ -112,27 +113,38 @@ NC_LICENSE = ("These weights are released under **CC BY-NC 4.0** (non-commercial
               "required).\nThe upstream model's own license and terms also apply and are reproduced or "
               "linked below.")
 LICENSE = {
-    "gemma": NC_LICENSE, "lfm3": NC_LICENSE, "granite": NC_LICENSE, "lfm25": NC_LICENSE, "e4b": NC_LICENSE, "dory": NC_LICENSE,
-    # v0.1 mirrors Unsloth's unmodified Apache-2.0 file, which we can't relicense as non-commercial.
-    # The fine-tuned v0.2 weights will be CC BY-NC 4.0 like the other models.
-    "inkling": ("The v0.1 file is Unsloth's unmodified quantization of Inkling 2 Mini and stays under "
-                "the **Apache License 2.0** (copy in `LICENSE`). Inkling's acceptable-use policy also "
-                "applies. The fine-tuned weights planned for v0.2 will be released under **CC BY-NC 4.0**, "
-                "like the other models in this family."),
+    "gemma": NC_LICENSE, "lfm3": NC_LICENSE, "granite": NC_LICENSE, "lfm25": NC_LICENSE, "e4b": NC_LICENSE, "dory": NC_LICENSE, "gemma26": NC_LICENSE, "arctic": NC_LICENSE, "antarctic": NC_LICENSE, "micro_atlantic": NC_LICENSE, "micro_arctic": NC_LICENSE,
+    # The preview file mirrors Unsloth's unmodified Apache-2.0 file, which we can't relicense as
+    # non-commercial. The fine-tuned v0.1 weights are CC BY-NC 4.0 like the other models.
+    "inkling": ("The stock preview file is Unsloth's unmodified quantization of Inkling 2 Mini and stays under "
+                "the **Apache License 2.0** (copy in `LICENSE`). Thinking Machines' "
+                "[Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) also applies, "
+                "to the stock and the fine-tuned weights alike. The fine-tuned v0.1 weights are released under **CC BY-NC 4.0** "
+                "(copy in `LICENSE-CC-BY-NC`), like the other models in this family."),
 }
 
 # card template -> Hugging Face repo
-REPOS = {"gemma": "flipper-one-assistant-gemma-4-e2b", "lfm3": "flipper-one-assistant-lfm3-1.7b",
-         "inkling": "flipper-one-assistant-inkling-2-mini-gguf",
-         "granite": "flipper-one-assistant-granite-4.1-3b", "lfm25": "flipper-one-assistant-lfm2.5-1.2b",
-         "e4b": "flipper-one-assistant-gemma-4-e4b", "dory": "flipper-one-assistant-dory-1.0-4b"}
+REPOS = {"gemma": "delphyn-mini-pacific", "lfm3": "delphyn-nano-atlantic",
+         "inkling": "delphyn-mini-antarctic",
+         "granite": "delphyn-micro-pacific", "lfm25": "delphyn-nano-pacific",
+         "e4b": "delphyn-mini-atlantic", "dory": "delphyn-micro-antarctic",
+         "gemma26": "delphyn-mini-arctic",
+         "arctic": "delphyn-nano-arctic", "antarctic": "delphyn-nano-antarctic",
+         "micro_atlantic": "delphyn-micro-atlantic", "micro_arctic": "delphyn-micro-arctic"}
 
 
 def main():
     common = (CARDS / "common.md").read_text().replace("{tools}", tools_section())
     for m in REPOS:
         out = CARDS / f"{m}.README.md"
-        out.write_text((CARDS / f"{m}.md").read_text().replace("{common}", common.replace("{license}", LICENSE[m])))
+        card = (CARDS / f"{m}.md").read_text()
+        files = ROOT / "release/files" / f"{m}.md"
+        if files.exists():  # released: the measured file list replaces the "Planned file(s)" paragraph
+            sec = files.read_text().strip() + "\n"
+            card, n = re.subn(r"Planned files?:.*?(?=\n\n)", lambda _: sec.rstrip(), card, count=1, flags=re.S)
+            if not n:
+                card = card.replace("{common}", sec + "\n{common}", 1)
+        out.write_text(card.replace("{common}", common.replace("{license}", LICENSE[m])))
         print(f"wrote {out.relative_to(ROOT)} ({len(out.read_text())} chars)")
 
 

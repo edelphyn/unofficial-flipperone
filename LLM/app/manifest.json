@@ -1,0 +1,1142 @@
+{
+ "schema": 1,
+ "app_version": "0.1.0",
+ "release": "v0.1",
+ "app_files": {
+  "delphyn.py": "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/delphyn.py",
+  "install.sh": "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.sh",
+  "install.ps1": "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.ps1"
+ },
+ "engine": {
+  "llama_cpp_build": "b13016",
+  "releases": "https://github.com/ggml-org/llama.cpp/releases/download/{build}/{asset}",
+  "dory": {
+   "supported_from_build": null
+  }
+ },
+ "context": 8192,
+ "system_prompt": "You are the assistant on a Flipper One, a pocket ARM Linux computer for networking, hardware hacking and security work. Use the tools to act on the device; answer directly when no tool is needed. By default act quietly and keep answers short. If the user wants to learn or asks for explanations, explain each step (what you run and why, the exact command, how to read the results, how to do it yourself) until they say otherwise. Only scan, capture, transmit or emulate against networks and devices the user is authorized to test.",
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "web_search",
+    "description": "Search the web for current facts, CVEs or documentation.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "query": {
+       "type": "string"
+      },
+      "max_results": {
+       "type": "integer",
+       "description": "Default 5, max 10"
+      }
+     },
+     "required": [
+      "query"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "fetch_url",
+    "description": "Fetch a web page and return its main text.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "url": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "url"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "linux_command",
+    "description": "Run any shell command line on the Flipper One (Debian 13, bash, as root). Pipes and scripts allowed. Prefer security_tool for a single security tool. Long output is truncated and saved to a file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "command": {
+       "type": "string"
+      },
+      "timeout_s": {
+       "type": "integer",
+       "description": "Default 30, max 600"
+      }
+     },
+     "required": [
+      "command"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "security_tool",
+    "description": "Run one security tool (nmap, tshark, tcpdump, binwalk, aircrack-ng, sqlmap...). Tools come from Debian's repositories; if one is missing the result says which package to install. Long output is truncated and saved to a file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "tool": {
+       "type": "string",
+       "description": "Executable name, e.g. nmap"
+      },
+      "args": {
+       "type": "string",
+       "description": "Arguments, shell-quoted"
+      },
+      "timeout_s": {
+       "type": "integer",
+       "description": "Default 60, max 3600"
+      }
+     },
+     "required": [
+      "tool",
+      "args"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "tool_help",
+    "description": "Look up how to use a command. brief = common examples (tldr); full = its --help / man page. Use only when unsure of a tool or option.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "tool": {
+       "type": "string"
+      },
+      "detail": {
+       "type": "string",
+       "enum": [
+        "brief",
+        "full"
+       ]
+      },
+      "grep": {
+       "type": "string",
+       "description": "full: only lines matching this regex"
+      }
+     },
+     "required": [
+      "tool"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "write_file",
+    "description": "Create or overwrite a text file (source code, config, script) with exactly this content; parent folders are created. Read files with linux_command (cat, sed -n).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string",
+       "description": "Absolute, or relative to the home directory"
+      },
+      "content": {
+       "type": "string",
+       "description": "The complete file content"
+      },
+      "append": {
+       "type": "boolean",
+       "description": "Add to the end instead of overwriting"
+      }
+     },
+     "required": [
+      "path",
+      "content"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "edit_file",
+    "description": "Change part of a text file: replace old_text (exact match, including indentation; must occur once unless replace_all) with new_text. Returns the edited lines.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "path": {
+       "type": "string"
+      },
+      "old_text": {
+       "type": "string"
+      },
+      "new_text": {
+       "type": "string"
+      },
+      "replace_all": {
+       "type": "boolean",
+       "description": "Replace every occurrence"
+      }
+     },
+     "required": [
+      "path",
+      "old_text",
+      "new_text"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "inspect_suspicious",
+    "description": "Check a suspicious email, link, web page or file for phishing and malware warning signs (sender and authentication, look-alike domains, forms, macros, auto-run actions, disguised file types). Static checks only; nothing is opened or run.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string",
+       "enum": [
+        "email",
+        "url",
+        "page",
+        "file"
+       ]
+      },
+      "target": {
+       "type": "string",
+       "description": "email: the raw message (headers and body) or a path to an .eml file; url: the link; page: a URL or a saved .html path; file: a path on the device"
+      }
+     },
+     "required": [
+      "kind",
+      "target"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "knowledge",
+    "description": "Search the on-device knowledge base (man pages, tldr, Flipper docs, CVE records, US ham radio exam questions and FCC Part 97 rules, saved notes) for exact reference details, or save a finding as a note for later. Search before answering detailed questions you are unsure about.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "enum": [
+        "search",
+        "add"
+       ]
+      },
+      "query": {
+       "type": "string",
+       "description": "search: keywords, e.g. 'nmap udp top ports'"
+      },
+      "source": {
+       "type": "string",
+       "enum": [
+        "man",
+        "tldr",
+        "flipper-zero",
+        "flipper-one",
+        "cve",
+        "ham",
+        "notes"
+       ],
+       "description": "search: limit to one source"
+      },
+      "limit": {
+       "type": "integer",
+       "description": "search: default 5, max 10"
+      },
+      "title": {
+       "type": "string",
+       "description": "add: short note title"
+      },
+      "text": {
+       "type": "string",
+       "description": "add: note body"
+      },
+      "tags": {
+       "type": "array",
+       "items": {
+        "type": "string"
+       },
+       "description": "add: optional tags"
+      }
+     },
+     "required": [
+      "action"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "net_info",
+    "description": "List network interfaces (2x Gigabit Ethernet, Wi-Fi, USB, cellular) with link state, addresses, routes and DNS.",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "wifi_scan",
+    "description": "Scan Wi-Fi networks (built-in MT7921, 2.4/5/6 GHz).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "band": {
+       "type": "string",
+       "enum": [
+        "2.4",
+        "5",
+        "6",
+        "all"
+       ]
+      }
+     },
+     "required": []
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "ble_scan",
+    "description": "Scan for Bluetooth LE advertisers (BT 5.2).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "duration_s": {
+       "type": "integer",
+       "description": "Default 10, max 60"
+      }
+     },
+     "required": []
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "gpio_read",
+    "description": "Read a header GPIO pin (3.3 V logic).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "pin": {
+       "type": "string",
+       "enum": [
+        "B0",
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6",
+        "A7"
+       ]
+      }
+     },
+     "required": [
+      "pin"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "gpio_write",
+    "description": "Drive a header GPIO pin high or low (3.3 V logic).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "pin": {
+       "type": "string",
+       "enum": [
+        "B0",
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "A2",
+        "A3",
+        "A4",
+        "A5",
+        "A6",
+        "A7"
+       ]
+      },
+      "value": {
+       "type": "integer",
+       "enum": [
+        0,
+        1
+       ]
+      }
+     },
+     "required": [
+      "pin",
+      "value"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "uart_transfer",
+    "description": "Open a header UART, optionally send data, and read the reply.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "port": {
+       "type": "string",
+       "enum": [
+        "UART2",
+        "UART5",
+        "UART6"
+       ]
+      },
+      "baud": {
+       "type": "integer",
+       "description": "e.g. 115200"
+      },
+      "send": {
+       "type": "string",
+       "description": "Data to send; \\r\\n escapes allowed"
+      },
+      "read_ms": {
+       "type": "integer",
+       "description": "Default 1000"
+      }
+     },
+     "required": [
+      "port",
+      "baud"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "i2c_transfer",
+    "description": "Scan a header I2C bus, or read/write a device register.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "bus": {
+       "type": "string",
+       "enum": [
+        "I2C2",
+        "I2C3",
+        "I2C4"
+       ]
+      },
+      "action": {
+       "type": "string",
+       "enum": [
+        "scan",
+        "read",
+        "write"
+       ]
+      },
+      "address": {
+       "type": "string",
+       "description": "7-bit, hex, e.g. 0x3c"
+      },
+      "register": {
+       "type": "string",
+       "description": "hex"
+      },
+      "data": {
+       "type": "string",
+       "description": "hex bytes to write"
+      },
+      "length": {
+       "type": "integer",
+       "description": "bytes to read"
+      }
+     },
+     "required": [
+      "bus",
+      "action"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "spi_transfer",
+    "description": "Full-duplex SPI transfer on a header bus.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "bus": {
+       "type": "string",
+       "enum": [
+        "SPI3",
+        "SPI4"
+       ]
+      },
+      "data": {
+       "type": "string",
+       "description": "hex bytes to send"
+      },
+      "speed_hz": {
+       "type": "integer"
+      },
+      "mode": {
+       "type": "integer",
+       "enum": [
+        0,
+        1,
+        2,
+        3
+       ]
+      }
+     },
+     "required": [
+      "bus",
+      "data"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "can_send",
+    "description": "Send one CAN frame.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "bus": {
+       "type": "string",
+       "enum": [
+        "CAN0",
+        "CAN1"
+       ]
+      },
+      "id": {
+       "type": "string",
+       "description": "hex"
+      },
+      "data": {
+       "type": "string",
+       "description": "up to 8 bytes, hex"
+      },
+      "bitrate": {
+       "type": "integer",
+       "description": "e.g. 500000"
+      }
+     },
+     "required": [
+      "bus",
+      "id",
+      "data"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "can_dump",
+    "description": "Capture CAN frames for a period.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "bus": {
+       "type": "string",
+       "enum": [
+        "CAN0",
+        "CAN1"
+       ]
+      },
+      "bitrate": {
+       "type": "integer"
+      },
+      "duration_s": {
+       "type": "integer",
+       "description": "Default 10, max 120"
+      },
+      "filter_id": {
+       "type": "string",
+       "description": "hex"
+      }
+     },
+     "required": [
+      "bus",
+      "bitrate"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "modules_info",
+    "description": "List installed add-on modules (M.2 and USB): cellular modem, SDR, GNSS, LoRa, storage, with driver status.",
+    "parameters": {
+     "type": "object",
+     "properties": {},
+     "required": []
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "cellular",
+    "description": "Control the M.2 cellular modem (ModemManager).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "enum": [
+        "status",
+        "signal",
+        "connect",
+        "disconnect",
+        "sms_list",
+        "sms_send",
+        "at"
+       ]
+      },
+      "apn": {
+       "type": "string",
+       "description": "connect"
+      },
+      "number": {
+       "type": "string",
+       "description": "sms_send"
+      },
+      "text": {
+       "type": "string",
+       "description": "sms_send"
+      },
+      "command": {
+       "type": "string",
+       "description": "at: raw AT command"
+      }
+     },
+     "required": [
+      "action"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "gnss",
+    "description": "Get a position fix or satellite view from a GNSS receiver (gpsd).",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "enum": [
+        "fix",
+        "satellites"
+       ]
+      },
+      "timeout_s": {
+       "type": "integer",
+       "description": "Default 30"
+      }
+     },
+     "required": [
+      "action"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "sdr",
+    "description": "Use an SDR module (SoapySDR): device info, power sweep over a frequency range, IQ capture to a file, decode known protocols (rtl_433), or transmit an IQ file.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "enum": [
+        "info",
+        "sweep",
+        "capture",
+        "decode",
+        "transmit"
+       ]
+      },
+      "freq_hz": {
+       "type": "integer",
+       "description": "Center frequency (capture/decode/transmit)"
+      },
+      "start_hz": {
+       "type": "integer"
+      },
+      "stop_hz": {
+       "type": "integer"
+      },
+      "bin_hz": {
+       "type": "integer",
+       "description": "sweep resolution"
+      },
+      "sample_rate": {
+       "type": "integer"
+      },
+      "gain_db": {
+       "type": "number"
+      },
+      "duration_s": {
+       "type": "integer",
+       "description": "Default 10"
+      },
+      "file": {
+       "type": "string",
+       "description": "IQ file to write (capture) or send (transmit)"
+      }
+     },
+     "required": [
+      "action"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "lora",
+    "description": "Use a LoRa mesh module (Meshtastic): node info, list mesh nodes, send a text message, or listen for messages.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "action": {
+       "type": "string",
+       "enum": [
+        "info",
+        "nodes",
+        "send",
+        "listen"
+       ]
+      },
+      "text": {
+       "type": "string"
+      },
+      "channel": {
+       "type": "integer",
+       "description": "Channel index, default 0"
+      },
+      "dest": {
+       "type": "string",
+       "description": "Node ID, default broadcast"
+      },
+      "duration_s": {
+       "type": "integer",
+       "description": "listen: default 60"
+      }
+     },
+     "required": [
+      "action"
+     ]
+    }
+   }
+  },
+  {
+   "type": "function",
+   "function": {
+    "name": "send_to_flipper_zero",
+    "description": "Run a CLI command on a USB-connected Flipper Zero, which adds Sub-GHz, NFC, 125 kHz RFID, IR and iButton. If none is connected the user is asked to plug one in, so don't check first. Errors 'user_cancelled' / 'connect_timeout': tell the user, don't retry.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "command": {
+       "type": "string",
+       "description": "e.g. 'device_info'"
+      },
+      "timeout_s": {
+       "type": "integer",
+       "description": "Default 15, max 300"
+      },
+      "connect_wait_s": {
+       "type": "integer",
+       "description": "Default 120"
+      }
+     },
+     "required": [
+      "command"
+     ]
+    }
+   }
+  }
+ ],
+ "not_implemented": "The {tool} tool is not available in this preview app yet (only knowledge works). Tell the user it isn't available yet and help as well as you can without it.",
+ "models": [
+  {
+   "id": "nano-pacific",
+   "name": "Delphyn Nano Pacific",
+   "tier": "Nano (4 GB RAM)",
+   "role": "default",
+   "base": "LFM2.5-1.2B",
+   "repo": "espressocheese/delphyn-nano-pacific",
+   "file_regex": "^Delphyn\\-Nano\\-Pacific-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
+   "quant": "Q4_K_M",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 0.3,
+    "min_p": 0.15,
+    "repeat_penalty": 1.05
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-nano-pacific",
+   "base_model": "LiquidAI/LFM2.5-1.2B-Instruct",
+   "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream LFM Open License v1.0 also applies"
+  },
+  {
+   "id": "nano-atlantic",
+   "name": "Delphyn Nano Atlantic",
+   "tier": "Nano (4 GB RAM)",
+   "role": "default",
+   "base": "LFM3-1.7B",
+   "repo": "espressocheese/delphyn-nano-atlantic",
+   "file_regex": "^Delphyn\\-Nano\\-Atlantic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
+   "quant": "Q4_K_M",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 0.3,
+    "min_p": 0.15,
+    "repeat_penalty": 1.05
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-nano-atlantic",
+   "base_model": "LiquidAI/LFM3-1.7B",
+   "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream LFM Open License v1.0 also applies"
+  },
+  {
+   "id": "nano-arctic",
+   "name": "Delphyn Nano Arctic",
+   "tier": "Nano (4 GB RAM)",
+   "role": "escalation",
+   "base": "Gemma 4 E2B",
+   "repo": "espressocheese/delphyn-nano-arctic",
+   "file_regex": "^Delphyn\\-Nano\\-Arctic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
+   "quant": "Q4_K_M",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-nano-arctic",
+   "base_model": "google/gemma-4-E2B-it",
+   "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies"
+  },
+  {
+   "id": "nano-antarctic",
+   "name": "Delphyn Nano Antarctic",
+   "tier": "Nano (4 GB RAM)",
+   "role": "escalation",
+   "base": "Dory 1.0 4B",
+   "repo": "espressocheese/delphyn-nano-antarctic",
+   "file_regex": "^Delphyn\\-Nano\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q3_K_M\\.gguf$",
+   "quant": "Q3_K_M",
+   "engine": "dory",
+   "planned": "later",
+   "sampling": {
+    "temperature": 0.6,
+    "top_p": 0.95
+   },
+   "template_kwargs": {
+    "enable_thinking": false
+   },
+   "model_page": "https://huggingface.co/espressocheese/delphyn-nano-antarctic",
+   "base_model": "NVIDIA Nemotron Labs Dory 1.0 4B",
+   "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream OpenMDW License Agreement 1.1 also applies"
+  },
+  {
+   "id": "micro-pacific",
+   "name": "Delphyn Micro Pacific",
+   "tier": "Micro (8 GB RAM)",
+   "role": "default",
+   "base": "Granite 4.1 3B",
+   "repo": "espressocheese/delphyn-micro-pacific",
+   "file_regex": "^Delphyn\\-Micro\\-Pacific-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
+   "quant": "Q4_K_M",
+   "engine": "llama.cpp",
+   "planned": "later",
+   "sampling": {
+    "temperature": 0.2,
+    "top_p": 0.95
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-micro-pacific",
+   "base_model": "ibm-granite/granite-4.1-3b",
+   "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
+   "license": "CC BY-NC 4.0 (non-commercial)"
+  },
+  {
+   "id": "micro-atlantic",
+   "name": "Delphyn Micro Atlantic",
+   "tier": "Micro (8 GB RAM)",
+   "role": "default",
+   "base": "Gemma 4 E2B",
+   "repo": "espressocheese/delphyn-micro-atlantic",
+   "file_regex": "^Delphyn\\-Micro\\-Atlantic-v(\\d+(?:\\.\\d+)*)-Q8_0\\.gguf$",
+   "quant": "Q8_0",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-micro-atlantic",
+   "base_model": "google/gemma-4-E2B-it",
+   "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies"
+  },
+  {
+   "id": "micro-arctic",
+   "name": "Delphyn Micro Arctic",
+   "tier": "Micro (8 GB RAM)",
+   "role": "escalation",
+   "base": "Gemma 4 E4B",
+   "repo": "espressocheese/delphyn-micro-arctic",
+   "file_regex": "^Delphyn\\-Micro\\-Arctic-v(\\d+(?:\\.\\d+)*)-Q4_0\\.gguf$",
+   "quant": "Q4_0",
+   "engine": "llama.cpp",
+   "planned": "later",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-micro-arctic",
+   "base_model": "google/gemma-4-E4B-it",
+   "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies"
+  },
+  {
+   "id": "micro-antarctic",
+   "name": "Delphyn Micro Antarctic",
+   "tier": "Micro (8 GB RAM)",
+   "role": "escalation",
+   "base": "Dory 1.0 4B",
+   "repo": "espressocheese/delphyn-micro-antarctic",
+   "file_regex": "^Delphyn\\-Micro\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
+   "quant": "Q4_K_M",
+   "engine": "dory",
+   "planned": "later",
+   "sampling": {
+    "temperature": 0.6,
+    "top_p": 0.95
+   },
+   "template_kwargs": {
+    "enable_thinking": false
+   },
+   "model_page": "https://huggingface.co/espressocheese/delphyn-micro-antarctic",
+   "base_model": "NVIDIA Nemotron Labs Dory 1.0 4B",
+   "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream OpenMDW License Agreement 1.1 also applies"
+  },
+  {
+   "id": "mini-pacific",
+   "name": "Delphyn Mini Pacific",
+   "tier": "Mini (16 GB RAM)",
+   "role": "default",
+   "base": "Gemma 4 E2B",
+   "repo": "espressocheese/delphyn-micro-atlantic",
+   "file_regex": "^Delphyn\\-Micro\\-Atlantic-v(\\d+(?:\\.\\d+)*)-Q8_0\\.gguf$",
+   "quant": "Q8_0",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-mini-pacific",
+   "base_model": "google/gemma-4-E2B-it",
+   "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies",
+   "shares_file_with": "micro-atlantic",
+   "note": "On the Flipper One this model runs on the NPU. On a computer it runs as the same fine-tune's GGUF, shared with Delphyn Micro Atlantic."
+  },
+  {
+   "id": "mini-atlantic",
+   "name": "Delphyn Mini Atlantic",
+   "tier": "Mini (16 GB RAM)",
+   "role": "default",
+   "base": "Gemma 4 E4B",
+   "repo": "espressocheese/delphyn-micro-arctic",
+   "file_regex": "^Delphyn\\-Micro\\-Arctic-v(\\d+(?:\\.\\d+)*)-Q4_0\\.gguf$",
+   "quant": "Q4_0",
+   "engine": "llama.cpp",
+   "planned": "later",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-mini-atlantic",
+   "base_model": "google/gemma-4-E4B-it",
+   "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies",
+   "shares_file_with": "micro-arctic",
+   "note": "On the Flipper One this model runs on the NPU. On a computer it runs as the same fine-tune's GGUF, shared with Delphyn Micro Arctic."
+  },
+  {
+   "id": "mini-arctic",
+   "name": "Delphyn Mini Arctic",
+   "tier": "Mini (16 GB RAM)",
+   "role": "escalation",
+   "base": "Gemma 4 26B A4B",
+   "repo": "espressocheese/delphyn-mini-arctic",
+   "file_regex": "^Delphyn\\-Mini\\-Arctic-v(\\d+(?:\\.\\d+)*)-IQ3_XXS\\.gguf$",
+   "quant": "IQ3_XXS",
+   "engine": "llama.cpp",
+   "planned": "later",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 0.95,
+    "top_k": 64
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-mini-arctic",
+   "base_model": "google/gemma-4-26B-A4B-it",
+   "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies"
+  },
+  {
+   "id": "mini-antarctic",
+   "name": "Delphyn Mini Antarctic",
+   "tier": "Mini (16 GB RAM)",
+   "role": "escalation",
+   "base": "Inkling 2 Mini",
+   "repo": "espressocheese/delphyn-mini-antarctic",
+   "file_regex": "^Delphyn\\-Mini\\-Antarctic-v(\\d+(?:\\.\\d+)*)-IQ3_XXS\\.gguf$",
+   "quant": "IQ3_XXS",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 0.7,
+    "top_p": 0.95
+   },
+   "template_kwargs": {},
+   "model_page": "https://huggingface.co/espressocheese/delphyn-mini-antarctic",
+   "base_model": "Inkling 2 Mini",
+   "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
+   "license": "CC BY-NC 4.0 (non-commercial)"
+  }
+ ],
+ "knowledge": {
+  "datasets": [
+   {
+    "repo": "espressocheese/delphyn-kb-cve",
+    "source": "cve",
+    "license": "Public domain (NIST NVD)"
+   },
+   {
+    "repo": "espressocheese/delphyn-kb-tldr",
+    "source": "tldr",
+    "license": "CC-BY-4.0 (tldr-pages contributors)"
+   },
+   {
+    "repo": "espressocheese/delphyn-kb-flipper-code",
+    "source": "flipper-code",
+    "license": "Per repository: GPL-3.0, MIT or CERN-OHL-P-2.0"
+   },
+   {
+    "repo": "espressocheese/delphyn-kb-flipper-zero",
+    "source": "flipper-zero",
+    "license": "Apache-2.0 (written for this project)"
+   },
+   {
+    "repo": "espressocheese/delphyn-kb-ham",
+    "source": "ham",
+    "license": "Public domain (NCVEC question pools, 47 CFR Part 97)"
+   },
+   {
+    "repo": "espressocheese/delphyn-kb-ros",
+    "source": "ros",
+    "license": "CC-BY-4.0 (ROS 2 docs), Apache-2.0 / BSD (code, interfaces)"
+   },
+   {
+    "repo": "espressocheese/delphyn-kb-lang-docs",
+    "source": "lang-docs",
+    "license": "MIT/Apache-2.0 (Rust docs), PSF-2.0 (Python docs)"
+   }
+  ],
+  "local": [
+   {
+    "source": "man",
+    "kind": "man",
+    "note": "Man pages of the programs installed on this computer (Linux/macOS)."
+   },
+   {
+    "source": "flipper-one",
+    "kind": "github_zip",
+    "repo": "flipperdevices/flipperone-docs",
+    "branch": "HEAD",
+    "subdir": "docs",
+    "exts": [
+     ".md"
+    ],
+    "title": "Flipper One docs: ",
+    "note": "Flipper One docs, fetched from GitHub on this computer (no license: never redistributed)."
+   },
+   {
+    "source": "ros",
+    "kind": "github_zip",
+    "repo": "micro-ROS/micro-ros.github.io",
+    "branch": "HEAD",
+    "subdir": "_docs",
+    "exts": [
+     ".md"
+    ],
+    "title": "micro-ROS: ",
+    "note": "micro-ROS docs (CC BY-ND 4.0), fetched and indexed on this computer only."
+   }
+  ]
+ }
+}

@@ -7,7 +7,7 @@
 #                                        and previous year's NVD CVE feeds), then rebuild
 #   scripts/update_knowledge.sh          hourly (flipper-kbwatch.timer): no network; rebuild only if a
 #                                        source on disk changed since the last build (a new or edited
-#                                        file under data/ref, a new NVD feed, a rebuilt Kali lab image)
+#                                        file under data/ref, a new NVD feed, a rebuilt Debian lab image)
 #   scripts/update_knowledge.sh --force  rebuild regardless
 #
 # What counts as a source is the fingerprint below: when adding a new kind of source to
@@ -30,9 +30,9 @@ flock -n 9 || { log "another update is running; skipping"; exit 0; }
 fingerprint() {  # every input of build_knowledge.py (not the raw Flipper Zero transcripts)
   {
     find data/ref/tldr/pages data/ref/flipperone-docs data/ref/flipper-repos data/ref/flipperzero-site \
-         data/ref/ham data/raw/nvd -path '*/.git' -prune -o -type f -printf '%p %s %T@\n' 2>/dev/null
+         data/ref/ham data/ref/code-docs data/raw/nvd -path '*/.git' -prune -o -type f -printf '%p %s %T@\n' 2>/dev/null
     stat -c '%n %s %Y' data/ref/flipper_zero_cli.md scripts/build_knowledge.py 2>/dev/null
-    podman image inspect --format '{{.Id}}' localhost/flab-kali:latest 2>/dev/null   # man pages
+    podman image inspect --format '{{.Id}}' localhost/flab-deb:latest 2>/dev/null   # man pages
   } | sort | sha1sum | cut -c1-40
 }
 
@@ -50,7 +50,7 @@ if [ "$mode" = --pull ]; then
   pull data/ref/tldr
   pull data/ref/flipperone-docs
   pull data/ref/flipperzero-firmware
-  for d in data/ref/flipper-repos/*/; do pull "${d%/}"; done
+  for d in data/ref/flipper-repos/*/ data/ref/code-docs/*/; do pull "${d%/}"; done
   $PY scripts/fetch_flipper_repos.py | tail -1        # clones repos that are new since last time
   year=$(date +%Y)
   for y in $((year - 1)) $year; do rm -f "data/raw/nvd/nvdcve-2.0-$y.json.gz"; done  # re-downloaded by the build
@@ -77,7 +77,7 @@ fi
 
 log "rebuilding on a copy"
 if [ -f "$DB" ]; then cp "$DB" "$NEW"; fi
-$PY scripts/build_knowledge.py --out "$NEW" --sources tldr,man,fz,nvd,f1docs,f0site,repos,ham | grep -vE '^\s*NVD [0-9]{4}' || true
+$PY scripts/build_knowledge.py --out "$NEW" --sources tldr,man,fz,nvd,f1docs,f0site,repos,ham,ros,microros,langdocs | grep -vE '^\s*NVD [0-9]{4}' || true
 # Sanity check before swapping: every source the current database has must still be there with at
 # least 90% of its passages (a source that failed halfway would otherwise vanish silently).
 if ! envs/train/bin/python - "$DB" "$NEW" <<'PYEOF'

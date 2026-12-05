@@ -3,7 +3,8 @@
 
 Sources (all redistributable for a non-commercial release):
   tldr  tldr-pages common+linux (CC BY 4.0)                      data/ref/tldr
-  man   man pages (sections 1 and 8) of the Kali lab image       rendered in flab-kali
+  man   man pages (sections 1 and 8) of the Debian 13 lab image  rendered in flab-deb (stock
+        Flipper OS packages + the security tools users install from Debian)
   fz    Flipper Zero CLI reference extracted from the firmware   data/ref/flipper_zero_cli.md
   nvd   NVD CVE records (US Government, public domain)           downloaded yearly JSON 2.0 feeds
 
@@ -11,11 +12,15 @@ Usage:
   envs/train/bin/python scripts/build_knowledge.py --out data/knowledge/knowledge.db --sources tldr,man,fz,nvd
 Rebuilding a source replaces only that source's rows.
 """
+import sys as _sys
+_sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
+import debianize  # noqa: E402
 import argparse
 import gzip
 import html
 import json
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -63,7 +68,7 @@ def src_fz():
 
 
 MAN_DUMP = r'''
-set -e; out=/root/captures/man_dump; rm -rf "$out"; mkdir -p "$out"
+set -e; out=/tmp/man_dump; rm -rf "$out"; mkdir -p "$out"
 man -k . 2>/dev/null | sed -nE 's/^([^ ,]+)[^(]*\((1|8)\).*/\1 \2/p' | sort -u | while read -r name sec; do
   MANWIDTH=100 man -P cat "$sec" "$name" 2>/dev/null | col -bx > "$out/$name.$sec.txt" || true
 done; ls "$out" | wc -l
@@ -71,10 +76,13 @@ done; ls "$out" | wc -l
 
 
 def src_man():
-    n = subprocess.run(["podman", "exec", "flab-kali", "bash", "-c", MAN_DUMP],
+    n = subprocess.run(["podman", "exec", "flab-deb", "bash", "-c", MAN_DUMP],
                        capture_output=True, text=True, check=True).stdout.strip()
-    print(f"  rendered {n} man pages in flab-kali", flush=True)
-    for f in sorted((ROOT / "lab/captures/man_dump").glob("*.txt")):
+    dump = ROOT / "lab/captures/man_dump"
+    shutil.rmtree(dump, ignore_errors=True)
+    subprocess.run(["podman", "cp", "flab-deb:/tmp/man_dump", str(dump)], check=True)
+    print(f"  rendered {n} man pages in flab-deb", flush=True)
+    for f in sorted(dump.glob("*.txt")):
         name, sec = f.stem.rsplit(".", 1)
         text = f.read_text(errors="replace")
         if len(text) < 200:
@@ -191,20 +199,80 @@ def src_ham():
     for sec in json.loads((base / "part97.json").read_text()):
         yield f"47 CFR {sec['title']}", sec["text"], f"part 97 {sec['section']} amateur radio rules fcc"
 
+CODE_DOCS = ROOT / "data/ref/code-docs"
+# repo dir: (license, file suffixes, sub-paths to include (None = all), sub-paths to skip)
+ROS_REPOS = {
+    "ros2_documentation": ("CC-BY-4.0", {".rst", ".md", ".py", ".cpp", ".xml", ".yaml"}, ["source"],
+                           ["source/Releases/Release-A", "source/Releases/Release-B", "source/Releases/Release-C",
+                            "source/Releases/Release-D", "source/Releases/Release-E", "source/Releases/Release-F",
+                            "source/Releases/Release-G", "source/_"]),
+    "examples": ("Apache-2.0", {".md", ".rst", ".py", ".cpp", ".hpp", ".xml", ".txt"}, None, []),
+    "common_interfaces": ("Apache-2.0/BSD", {".msg", ".srv", ".action", ".md"}, None, []),
+    "rcl_interfaces": ("Apache-2.0", {".msg", ".srv", ".action", ".md"}, None, []),
+    "example_interfaces": ("Apache-2.0", {".msg", ".srv", ".action", ".md"}, None, []),
+    "ros2_rust": ("Apache-2.0", {".md", ".rs"}, ["docs", "README.md", "rclrs/src"], []),
+    "ros2_rust_examples": ("Apache-2.0", {".md", ".rs", ".toml", ".xml", ".msg", ".srv"}, ["rclrs", "README.md"], []),
+}
+LANG_REPOS = {
+    "book": ("MIT/Apache-2.0", {".md"}, ["src"], []),
+    "rust-by-example": ("MIT/Apache-2.0", {".md"}, ["src"], []),
+    "cpython": ("PSF-2.0 (docs)", {".rst"}, ["Doc/library", "Doc/tutorial", "Doc/reference", "Doc/howto",
+                                            "Doc/c-api", "Doc/using", "Doc/faq", "Doc/whatsnew/3.14.rst"], []),
+}
+# micro-ROS docs are CC BY-ND 4.0 (no derivatives): built locally for lookups, never shipped.
+MICROROS = {"micro-ros.github.io": ("CC-BY-ND-4.0", {".md"}, ["_docs"], [])}
+
+
+def _doc_repos(repos, prefix):
+    for name, (lic, exts, inc, skip) in repos.items():
+        base = CODE_DOCS / name
+        if not base.exists():
+            continue
+        roots = [base / i for i in inc] if inc else [base]
+        for r in roots:
+            files = [r] if r.is_file() else sorted(r.rglob("*")) if r.exists() else []
+            for f in files:
+                rel = str(f.relative_to(base))
+                if (not f.is_file() or f.suffix.lower() not in exts or any(rel.startswith(s) for s in skip)
+                        or any(p in SKIP_DIRS - {"core"} or p == "test" for p in f.relative_to(base).parts[:-1])
+                        or f.stat().st_size > 300_000):
+                    continue
+                text = f.read_text(errors="replace")
+                if len(text) < 60:
+                    continue
+                if f.suffix in (".rst", ".md"):
+                    text = re.sub(r"\.\. (?:_[^:]+|index|toctree|contents|redirect-from)::?.*?(?=\n\S|\Z)", "", text, flags=re.S)
+                yield f"{prefix}{name}/{rel}", text, f"{name} {' '.join(Path(rel).parts)} {lic}"
+
+
+def src_ros():
+    """ROS 2 Lyrical docs, examples and interface definitions; rclrs (Rust) docs and examples."""
+    yield from _doc_repos(ROS_REPOS, "ROS 2: ")
+
+
+def src_langdocs():
+    """Language references: The Rust Book, Rust by Example, Python 3.14 docs."""
+    yield from _doc_repos(LANG_REPOS, "")
+
+
+def src_microros():
+    yield from _doc_repos(MICROROS, "micro-ROS: ")
+
 
 SOURCES = {"tldr": src_tldr, "man": src_man, "fz": src_fz, "nvd": src_nvd, "f1docs": src_f1docs,
-           "f0site": src_f0site, "repos": src_repos, "ham": src_ham}
+           "f0site": src_f0site, "repos": src_repos, "ham": src_ham,
+           "ros": src_ros, "langdocs": src_langdocs, "microros": src_microros}
 SOURCE_LABEL = {"tldr": "tldr", "man": "man", "fz": "flipper-zero", "nvd": "cve",
                 "f1docs": "flipper-one", "f0site": "flipper-zero", "repos": "flipper-code",
-                "ham": "ham"}
+                "ham": "ham", "ros": "ros", "langdocs": "lang-docs", "microros": "ros"}
 # Content without an open license: built on the user's machine, never shipped.
-LOCAL_ONLY = {"f1docs", "f0site"}
+LOCAL_ONLY = {"f1docs", "f0site", "microros"}
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "data/knowledge/knowledge.db"))
-    ap.add_argument("--sources", default="tldr,man,fz,nvd,f1docs,f0site,repos,ham")
+    ap.add_argument("--sources", default="tldr,man,fz,nvd,f1docs,f0site,repos,ham,ros,microros,langdocs")
     ap.add_argument("--release", action="store_true",
                     help="redistributable build: skip local-only sources and unlicensed repos")
     a = ap.parse_args()
@@ -221,6 +289,8 @@ def main():
         rows = 0
         gen = SOURCES[name](release=a.release) if name == "repos" else SOURCES[name]()
         for title, text, tags in gen:
+            if debianize.blocked(title) or debianize.blocked(text):  # project policy: terms never shipped
+                continue
             for i, part in enumerate(chunks(text) if name != "nvd" else [text]):
                 db.execute("INSERT INTO docs(source, title, text, tags) VALUES (?, ?, ?, ?)",
                            (label, title if i == 0 else f"{title} (cont. {i + 1})", part, tags))

@@ -1,30 +1,30 @@
 {
- "updated": "2026-12-03",
+ "updated": "2026-12-04",
  "release": "Hugging Face, non-commercial license; one shared tool set for every model, plus a generic `escalate` tool whose target the user configures",
  "tiers": [
   {
    "flipper": "4 GB (base model, sold after the campaign)",
-   "default": "LFM3-1.7B (CPU); Gemma 4 E2B GGUF ~4-bit (CPU, mmap) as an option if measurement confirms it fits",
-   "bigger": "user-configured escalate",
+   "default": "user's choice: Delphyn Nano Pacific = LFM2.5-1.2B (NPU, RKLLM w4a16) or Delphyn Nano Atlantic = LFM3-1.7B (CPU, Q4_K_M) (user 2026-12-05)",
+   "bigger": "user's choice (CPU, swapped in, one model at a time): Delphyn Nano Arctic = Gemma 4 E2B (~4-bit GGUF, Q4_K_M 3.41 GB) or Delphyn Nano Antarctic = Dory 1.0 4B (~3-bit) (user 2026-12-05); separate 4 GB repos, same fine-tunes as the shared Gemma 4 E2B / Dory repos; both must pass a 4 GB RAM measurement",
    "ram": "~1.5 GB at 16K context"
   },
   {
    "flipper": "8 GB",
-   "default": "user's choice: Granite 4.1 3B or LFM2.5-1.2B (NPU), or Gemma 4 E2B Q8_0 (CPU, 5.38 GB peak @32K)",
-   "bigger": "Gemma 4 E4B QAT (CPU, q4_0), swapped in on escalate (one model at a time, like the 16 GB)",
+   "default": "user's choice: Delphyn Micro Pacific = Granite 4.1 3B (NPU) or Delphyn Micro Atlantic = Gemma 4 E2B Q8_0 (CPU, 5.38 GB peak @32K). Gemma 4 E2B can't use the NPU here: RKLLM keeps its embedding tables fp16 (7.3 GB file). No LFM models on 8 GB (user 2026-12-05)",
+   "bigger": "user's choice (CPU, swapped in on escalate, one model at a time): Delphyn Micro Arctic = Gemma 4 E4B QAT (q4_0) or Delphyn Micro Antarctic = Dory 1.0 4B (~4-5-bit) (user 2026-12-05); Atlantic/Arctic are separate 8 GB repos, same fine-tunes as Delphyn Mini Pacific / Atlantic",
    "ram": "NPU default ~1-3 GB; E4B ~6 GB peak at 32K (being measured)"
   },
   {
    "flipper": "16 GB + 128 GB UFS",
-   "default": "user's choice on the NPU (RKLLM): Gemma 4 E2B (faster, 7.3 GB file) or Gemma 4 E4B (smarter, ~10.5 GB file est.)",
-   "bigger": "user's choice (CPU): Inkling 2 Mini, or Gemma 4 26B A4B if the base eval and RAM measurement pass; or any configured target",
+   "default": "user's choice on the NPU (RKLLM): Delphyn Mini Pacific = Gemma 4 E2B (faster, 7.3 GB file) or Delphyn Mini Atlantic = Gemma 4 E4B (smarter, ~10.5 GB file est.)",
+   "bigger": "user's choice (CPU): Delphyn Mini Arctic = Gemma 4 26B A4B or Delphyn Mini Antarctic = Inkling 2 Mini (user 2026-12-04/05); or any configured target",
    "ram": "E2B ~8 GB / E4B ~11.5 GB est. in use; Inkling ~13.2 GB peak when swapped in (one model at a time)"
   }
  ],
  "models": [
   {
    "name": "Gemma 4 E2B",
-   "role": "Default assistant on 8 GB and 16 GB Flipper Ones",
+   "role": "Default assistant on 8 GB and 16 GB Flipper Ones; 4 GB escalation option (CPU, ~4-bit, if it fits)",
    "maker": "Google (US)",
    "released": "2026-03-02",
    "license": "Apache 2.0",
@@ -33,7 +33,9 @@
    "context": "16K on the NPU (RKLLM 1.3.1 cap); KV cache <=1 GB",
    "finetune": "LoRA r32 on text attention + MLP; thinking not used; merged, then converted to RKLLM and GGUF",
    "status": "Base downloaded; RKLLM export pipeline verified; fine-tune waits for the training data",
-   "open": "NPU on 8 GB / 4 GB: RKLLM 1.3.1 crashes (segfault) when exporting E2B without the embedding tables (tested 2026-12-02); blocked until a newer rkllm-toolkit"
+   "open": "NPU on 8 GB / 4 GB: RKLLM 1.3.1 crashes (segfault) when exporting E2B without the embedding tables (tested 2026-12-02); blocked until a newer rkllm-toolkit",
+   "release_name_4gb": "Delphyn Nano Arctic (espressocheese/delphyn-nano-arctic)",
+   "release_name": "Delphyn Mini Pacific (16 GB) / Delphyn Micro Atlantic (8 GB) / Delphyn Nano Arctic (4 GB)"
   },
   {
    "name": "Inkling 2 Mini",
@@ -45,12 +47,13 @@
    "runtime": "CPU via llama.cpp; custom quantization with weights <= 12.3 GB (Unsloth UD-IQ3_XXS 11.66 GB is the reference)",
    "context": "64K, KV cache K q8_0 / V q4_0 (measured peak 13.22 GB with IQ3_XXS); system+tools prefix cached on disk",
    "finetune": "LoRA on attention only, experts frozen; merged back into the original NVFP4 checkpoint, then GGUF + imatrix + quantization",
-   "status": "v0.1: Unsloth UD-IQ3_XXS mirrored unmodified (won the quant comparison: KLD 0.036 vs ours 0.041+); fine-tune in v0.2",
-   "open": "Final quant recipe (A/B/D1b/D2/D3, then expert pruning); KV 4-bit keys need a long-context quality check; train on reasoning traces?"
+   "status": "v0.1: Unsloth UD-IQ3_XXS mirrored unmodified (won the quant comparison: KLD 0.036 vs ours 0.041+); fine-tune in v0.1 (release job)",
+   "open": "Final quant recipe (A/B/D1b/D2/D3, then expert pruning); KV 4-bit keys need a long-context quality check; train on reasoning traces?",
+   "release_name": "Delphyn Mini Antarctic"
   },
   {
    "name": "LFM3-1.7B",
-   "role": "Default assistant on the 4 GB Flipper One",
+   "role": "4 GB default option on the CPU, user's choice next to LFM2.5-1.2B (NPU); not offered on 8 GB (user 2026-12-05)",
    "maker": "Liquid AI (Boston, US)",
    "released": "2026-10-23",
    "license": "LFM Open License v1.0 (non-commercial fine; commercial restricted above $10M revenue)",
@@ -59,7 +62,20 @@
    "context": "16K+ (tiny KV cache: only 6 full-attention layers)",
    "finetune": "LoRA r32 on attention, conv projections and MLP; thinking off",
    "status": "Chosen over Gemma 3 1B (which never called tools in the base eval); weights downloaded; trainer config ready",
-   "open": "Prefix caching for its 2.8K-token tool schemas on CPU"
+   "open": "Prefix caching for its 2.8K-token tool schemas on CPU",
+   "release_name": "Delphyn Nano Atlantic",
+   "hf_repo": "espressocheese/delphyn-nano-atlantic"
+  },
+  {
+   "name": "Liquid LFM2.5-1.2B-Instruct",
+   "role": "4 GB default option on the NPU, user's choice next to LFM3-1.7B (CPU) (user 2026-12-05; removed from 8 GB)",
+   "maker": "Liquid AI (US)",
+   "released": "2026-01-06",
+   "license": "LFM Open License v1.0",
+   "runtime": "RKLLM w4a16 (Lfm2 natively supported) for RK3576 + RK3588; GGUF for CPU",
+   "status": "weights re-downloaded 2026-12-05; fine-tune with the others",
+   "release_name": "Delphyn Nano Pacific",
+   "hf_repo": "espressocheese/delphyn-nano-pacific"
   },
   {
    "name": "Gemma 4 E4B",
@@ -71,8 +87,9 @@
    "runtime": "GGUF q4_0 (CPU); RKLLM w4a16 RK3576 + RK3588 (~10.5 GB est.: embeddings/PLE fp16)",
    "context": "-",
    "finetune": "Separate fine-tune if chosen (~1.6x E2B cost)",
-   "status": "QAT q4_0 being measured (npu8eval); fine-tune in v0.2",
-   "open": "Adopt only if clearly better than E2B Q8_0 at the same memory"
+   "status": "QAT q4_0 being measured (npu8eval); fine-tune in v0.1 (release job)",
+   "open": "Adopt only if clearly better than E2B Q8_0 at the same memory",
+   "release_name": "Delphyn Mini Atlantic (16 GB) / Delphyn Micro Arctic (8 GB)"
   },
   {
    "name": "IBM Granite 4.1 3B",
@@ -81,48 +98,45 @@
    "released": "2026-04-06",
    "license": "Apache 2.0",
    "runtime": "RKLLM w4a16 for RK3576 + RK3588 after folding Granite's 4 multipliers into the weights (Llama architecture); GGUF for CPU",
-   "status": "base eval running (npu8eval); fine-tune in v0.2"
-  },
-  {
-   "name": "Liquid LFM2.5-1.2B-Instruct",
-   "role": "8 GB NPU default (option B, smaller/faster)",
-   "maker": "Liquid AI (US)",
-   "released": "2026-01-06",
-   "license": "LFM Open License v1.0",
-   "runtime": "RKLLM w4a16 (Lfm2 natively supported) for RK3576 + RK3588; GGUF for CPU",
-   "status": "base eval running (npu8eval); fine-tune in v0.2"
+   "status": "base eval running (npu8eval); fine-tune in v0.1 (release job)",
+   "release_name": "Delphyn Micro Pacific",
+   "hf_repo": "espressocheese/delphyn-micro-pacific"
   },
   {
    "name": "NVIDIA Nemotron Labs Dory 1.0 4B",
-   "role": "Candidate CPU escalation model on 8 GB (option next to Gemma 4 E4B) and 4 GB if it fits",
+   "role": "CPU escalation option on 8 GB (next to Gemma 4 E4B) and on 4 GB (next to Gemma 4 E2B) if it fits",
    "maker": "NVIDIA (US)",
    "released": "2026-10-16",
    "license": "OpenMDW-1.1",
    "runtime": "CPU only (llama.cpp with Dory support, upstream PR pending; no RKLLM). NVIDIA GGUF Q5_K_M 3.67 GB; 4 GB needs ~3-bit",
-   "status": "To measure: quant ladder peak RAM @8K/16K, KLD, speed; then fine-tune"
+   "status": "To measure: quant ladder peak RAM @8K/16K, KLD, speed; then fine-tune",
+   "release_name_4gb": "Delphyn Nano Antarctic (espressocheese/delphyn-nano-antarctic)",
+   "release_name": "Delphyn Nano Antarctic (4 GB) / Delphyn Micro Antarctic (8 GB)",
+   "hf_repo": "espressocheese/delphyn-nano-antarctic, espressocheese/delphyn-micro-antarctic"
   },
   {
    "name": "Gemma 4 26B A4B",
-   "role": "Candidate second escalation option on the 16 GB Flipper One (user's choice next to Inkling 2 Mini); same base family as MedGemma 2's 26B MoE",
+   "role": "Escalation option on the 16 GB Flipper One, user's choice next to Inkling 2 Mini (user decision 2026-12-04)",
    "maker": "Google (US)",
    "released": "2026 (Gemma 4 family)",
    "license": "Apache 2.0 (not gated)",
    "size": "26B mixture of experts, ~4B active per token",
-   "runtime": "CPU via llama.cpp. Unsloth UD-IQ3_XXS 11.42 GB (same class as Inkling's 11.66 GB); UD-IQ2_M 10.01 GB as a fallback. QAT UD-Q4_K_XL is 14.25 GB: too big for 16 GB with Kali + KV cache. A 0.25 GB MTP draft head exists (speculative decoding: CPU speed-up to test)",
+   "runtime": "CPU via llama.cpp. Unsloth UD-IQ3_XXS 11.42 GB (same class as Inkling's 11.66 GB); UD-IQ2_M 10.01 GB as a fallback. QAT UD-Q4_K_XL is 14.25 GB: too big for 16 GB with the OS + KV cache. A 0.25 GB MTP draft head exists (speculative decoding: CPU speed-up to test)",
    "context": "to be measured (target 32-64K like Inkling)",
    "finetune": "Same approach as Inkling: LoRA on attention, experts frozen; needs the bf16 checkpoint (51.6 GB download, disk is tight: decide what to delete first)",
    "status": "UD-IQ3_XXS downloading (2026-12-03) for the RAM measurement and a base eval vs Inkling",
-   "open": "Ship it only if the base eval is competitive with Inkling on our tool eval; fine-tune timing (with Inkling in v0.2, or v0.1 if time allows); RKLLM can't run a 26B MoE in 16 GB, so CPU only"
+   "open": "Base eval vs Inkling and RAM measurement still run (to report, not to gate); fine-tune with Inkling in v0.1; RKLLM can't run a 26B MoE in 16 GB, so CPU only",
+   "release_name": "Delphyn Mini Arctic"
   }
  ],
  "shared": [
   [
    "Tools",
-   "23: web_search, fetch_url, linux_command, kali_tool, tool_help, knowledge, net_info, wifi_scan, ble_scan, GPIO/UART/I2C/SPI/CAN, modules_info, cellular, gnss, sdr, lora, send_to_flipper_zero, escalate"
+   "23: web_search, fetch_url, linux_command, security_tool, tool_help, knowledge, net_info, wifi_scan, ble_scan, GPIO/UART/I2C/SPI/CAN, modules_info, cellular, gnss, sdr, lora, send_to_flipper_zero, escalate"
   ],
   [
    "Knowledge base",
-   "SQLite FTS5 (668 MB): Kali man pages, tldr, NVD CVEs, Flipper One/Zero docs, Flipper Devices code; Flipper docs and unlicensed repos are local-only (built on the device)"
+   "SQLite FTS5 (668 MB): Debian man pages, tldr, NVD CVEs, Flipper One/Zero docs, Flipper Devices code; Flipper docs and unlicensed repos are local-only (built on the device)"
   ],
   [
    "Safety",
@@ -130,14 +144,14 @@
   ],
   [
    "Training data",
-   "Teacher-generated tool conversations (real lab commands, real knowledge searches), KaliBench, Stack Exchange, security Q&A, function-calling sets, general chat"
+   "Teacher-generated tool conversations (real lab commands, real knowledge searches), cmdbench, Stack Exchange, security Q&A, function-calling sets, general chat"
   ]
  ],
  "training_plan": {
   "approach": "Iterative rounds. Each round retrains every model from its base weights on ALL data so far (not continued training on only the new data, which drifts and forgets). The eval decides what to generate next.",
   "round": [
-   "Train Gemma 4 E2B, LFM3-1.7B and Inkling 2 Mini (LoRA) on the full mix: all generated samples + KaliBench, Stack Exchange, security Q&A, function-calling sets, general chat",
-   "Evaluate on a fresh eval round (KaliBench test, tool scenarios, teacher-judged answers) plus per-model error analysis",
+   "Train Gemma 4 E2B, LFM3-1.7B and Inkling 2 Mini (LoRA) on the full mix: all generated samples + cmdbench, Stack Exchange, security Q&A, function-calling sets, general chat",
+   "Evaluate on a fresh eval round (cmdbench test, tool scenarios, teacher-judged answers) plus per-model error analysis",
    "Generate 500-1,500 targeted samples for the weaknesses found (from round 2: teacher-corrected versions of prompts the fine-tuned model got wrong)",
    "Fold the eval round into training (no frozen core) and repeat"
   ],
@@ -167,7 +181,7 @@
    ],
    [
     "Inkling 2 Mini",
-    "stock weights with our custom quantization (quantsearch winner); fine-tuned in v0.2"
+    "stock preview file first; fine-tuned in v0.1 (user 2026-12-05: all 12 releases fine-tuned)"
    ],
    [
     "Also shipped",
@@ -191,13 +205,12 @@
   ],
   "repos": {
    "license": "CC BY-NC 4.0 (+ upstream terms)",
-   "Gemma 4 E2B": "https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e2b",
-   "LFM3-1.7B": "https://huggingface.co/espressocheese/flipper-one-assistant-lfm3-1.7b",
-   "Inkling 2 Mini (GGUF)": "https://huggingface.co/espressocheese/flipper-one-assistant-inkling-2-mini-gguf",
+   "Gemma 4 E2B": "https://huggingface.co/espressocheese/delphyn-mini-pacific",
+   "LFM3-1.7B": "https://huggingface.co/espressocheese/delphyn-nano-atlantic",
+   "Inkling 2 Mini (GGUF)": "https://huggingface.co/espressocheese/delphyn-mini-antarctic",
    "data backup (private)": "https://huggingface.co/datasets/espressocheese/flipper-one-assistant-data",
-   "Granite 4.1 3B": "https://huggingface.co/espressocheese/flipper-one-assistant-granite-4.1-3b",
-   "LFM2.5-1.2B": "https://huggingface.co/espressocheese/flipper-one-assistant-lfm2.5-1.2b",
-   "Gemma 4 E4B": "https://huggingface.co/espressocheese/flipper-one-assistant-gemma-4-e4b",
+   "Granite 4.1 3B": "https://huggingface.co/espressocheese/delphyn-micro-pacific",
+   "Gemma 4 E4B": "https://huggingface.co/espressocheese/delphyn-mini-atlantic",
    "Collection": "https://huggingface.co/collections/espressocheese/flipper-one-assistant-6b10e0f9d6be6ba9e1f2fcdd"
   }
  },
@@ -232,12 +245,31 @@
    "name": "log_review generator category (v0.1 candidate)",
    "decided": "2026-12-02 (community idea)",
    "summary": "Review saved pcaps / Wi-Fi + BLE scan histories with existing tools (tshark, linux_command) and flag deauth floods, evil twins/rogue APs, new devices, ARP spoofing, unusual ports; suggest follow-ups. ~300 samples, could run with the coding category."
+  },
+  {
+   "name": "Coding, web and FlipCTL skills",
+   "decided": "2026-12-05",
+   "summary": "Generated coding conversations (Laguna teacher, real builds in the Debian code/ROS labs): C/C++, Python, Rust, web (HTML/CSS/JS, Node.js) and every FlipCTL component (Rust daemon + Slint UI from flipctl-slint, HTML/JS frontend, plugins in Python/Bash/Rust/Node.js/Go, D-Bus to NetworkManager/ModemManager/systemd, sysfs + GPIO chardev v2, MCU protobuf, Debian packaging), plus ROS 2 (rclpy/rclcpp/rclrs via RoboStack). Queued after the v0.1 release and the remaining data jobs."
+  },
+  {
+   "name": "Needle 3 as a fast command layer (experiment)",
+   "decided": "2026-12-05",
+   "summary": "Cactus Compute's Needle 3 (Apache-2.0, Sept 2026; 29-121M params, 8-29 MB, sliceable 2-20 layers): single-shot natural language -> one function call, schema extraction, embeddings. Far too small to be an assistant (no multi-step tool loops, reading results, explaining or coding). Experiment: fine-tune on our single-call requests as an instant FlipCTL/voice command layer (\"Wi-Fi off\", \"scan the LAN\") with the Delphyn model as fallback for anything multi-step; also test it as the on-device embedding model for knowledge search. Gate: exact tool+argument accuracy on our val set vs the Delphyn defaults. Reported caveats: self-reported benchmarks, a tester measured 20% exact-argument accuracy at 4-bit vs 85% for fine-tuned FunctionGemma.",
+   "sources": [
+    "https://cactuscompute.com/needle",
+    "https://betterstack.com/community/guides/ai/needle3-edge/"
+   ]
+  },
+  {
+   "name": "Voice (speech in, optional speech out)",
+   "decided": "2026-12-05",
+   "summary": "On-device speech recognition feeding the Delphyn model (and optionally Needle 3 for instant commands), plus optional text-to-speech for answers. Main risk (user): jargon (nmap, tshark, Sub-GHz, rclcpp, FlipCTL, CLI flags, hex/IPs). Plan: (1) pick a small non-Chinese ASR model that runs on the CPU or RK3576 NPU and measure word error on a Flipper/coding jargon test set; (2) vocabulary biasing (prompt/hotword list built from tools.json, tldr/man command names, the Flipper glossary); (3) let the Delphyn model repair misheard terms from context (\"and map\" -> nmap), trained with noisy-transcript variants of our requests; (4) if still weak, fine-tune the ASR on synthetic speech of jargon-heavy requests (several voices/accents, noise). Spoken output should skip long command output and read summaries only. Research candidates when we get there (licenses + provenance checked first)."
   }
  ],
  "eval_plan": {
   "principle": "Every reported score sits next to the untouched base model's score on the same run settings (what Google does for MedGemma 2 vs Gemma 4). A fine-tune ships only if it beats its base on our evals and doesn't regress on general ones.",
   "suites": [
-   "KaliBench test split (natural language -> command): executable match, flag F1, exact match",
+   "cmdbench test split (natural language -> command): executable match, flag F1, exact match",
    "Tool eval: held-out generated round (data/eval), first action vs teacher, schema validity, per category; Laguna S 2.1 grades final answers",
    "General regression checks (to add): instruction following (google/IFEval, Apache-2.0) and general knowledge (MMLU subset, MIT), base vs fine-tune; plus a held-out smoltalk chat sample judged by Laguna",
    "Coding eval (execution-checked), once the coding data is in"
@@ -255,6 +287,12 @@
    "model": "Inkling (teacher)",
    "status": "done",
    "note": "teacher explains exam answers, checked against the official key; then queued after qashort"
+  },
+  {
+   "step": "Phishing and malicious-content samples (inspect_suspicious tool)",
+   "model": "Inkling (teacher)",
+   "status": "queued after the ham explanations (job phishgen)",
+   "note": "real Nazario emails, phishing-url links, CC0 phishing pages, written legitimate mail, lab-built attachments; label decides, held-out 10%"
   },
   {
    "step": "Switch teacher: stop Inkling, start Laguna S 2.1 (3 slots x 64K, simulator thinking off)",
@@ -293,7 +331,7 @@
    "note": "watch Gemma's 262K-vocab logits memory at 16K"
   },
   {
-   "step": "Train E2B, LFM3, LFM2.5, Granite, E4B, Dory (LoRA)",
+   "step": "Train E2B, LFM3, LFM2.5, Granite 4.1, E4B, Dory (LoRA)",
    "model": "GPU",
    "status": "Dory needs a training config",
    "note": "base-model evals run on the CPU meanwhile (compare_8gb_npu.sh, incl. Gemma 4 26B)"
@@ -305,10 +343,31 @@
    "note": "ship a fine-tune only if it beats its base"
   },
   {
+   "step": "Phishing evaluation (scripts/eval_phish.py): holdout, phishing_pot, SpamAssassin ham, private set",
+   "model": "trained models",
+   "status": "script ready, needs a trained model",
+   "note": "local only; reports detection and false-alarm rates"
+  },
+  {
    "step": "Exports: GGUF for all; RKLLM for RK3576 + RK3588",
    "model": "CPU",
    "status": "ready",
    "note": "then card updates and your review before upload"
   }
+ ],
+ "v0_2_notes": [
+  "LFM3-1.7B goes on the NPU only when Rockchip adds the architecture: it is not LFM2-compatible (256-token sliding-window layers, partial RoPE, sandwich norm, conv kernel 7)"
+ ],
+ "license_checklist": [
+  "Every weight upload ships the upstream license file in the repo: LFM Open License v1.0 (Delphyn Nano Pacific/Atlantic), Apache-2.0 (Gemma 4, Granite, Inkling), OpenMDW-1.1 agreement (Dory, Delphyn Nano Antarctic), plus any upstream NOTICE file and copyright notices",
+  "Card states the weights are modified (LFM 4(b), Apache 4(b)); our own terms (CC BY-NC 4.0) cover our changes only, the upstream license still applies to the base",
+  "Base-model names only describe origin (LFM 7, Apache 6 trademark clauses); no upstream logos; not-affiliated/not-endorsed line for Flipper Devices and every model maker",
+  "Inkling v0.1 is Unsloth's unmodified Apache-2.0 file: stays Apache-2.0, credit Unsloth",
+  "Training-data licenses are listed in docs/DATA_SOURCES.md (CC BY / CC BY-SA attribution kept; NC sets eval-only)"
+ ],
+ "decisions": [
+  "2026-12-05: Granite 4.0 Micro / H Micro dropped everywhere (user): Granite 4.1 3B scores equal or better and runs on the NPU",
+  "2026-12-05: 8 GB models named Delphyn Micro (user): Pacific = Granite 4.1 3B (NPU default), Atlantic = Gemma 4 E2B (CPU default), Arctic = Gemma 4 E4B, Antarctic = Dory 1.0 4B (escalation). Granite/Dory repos renamed in place; Gemma ones are new separate repos",
+  "2026-12-05: 16 GB models named Delphyn Mini (user): Pacific = Gemma 4 E2B, Atlantic = Gemma 4 E4B (NPU defaults), Arctic = Gemma 4 26B A4B, Antarctic = Inkling 2 Mini (CPU escalation); repos renamed in place. Licenses checked: Apache-2.0 has no naming clause; Inkling's Model AUP (no naming clause, covers modified versions, operator responsible for users' compliance) linked on the card"
  ]
 }

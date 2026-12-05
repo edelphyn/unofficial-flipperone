@@ -4,7 +4,7 @@
 Shows jobctl jobs, machine load (GPU/CPU/RAM/disk/temps), the teacher server's slots,
 data-generation progress (accepted/rejected, per-category quotas, tool usage, rate, ETA),
 the quantization search, training status files, the lab containers and recent log lines.
-Server-rendered, refreshes every 30 s, reads only local files and localhost endpoints.
+Server-rendered, refreshes every 30 s in place (scroll position kept), reads only local files and localhost endpoints.
 
   envs/train/bin/python scripts/dashboard.py            # serve on 127.0.0.1:8099
   envs/train/bin/python scripts/dashboard.py --once     # print a text summary
@@ -84,6 +84,17 @@ JOB_INFO = {  # one sentence per job, shown on the dashboard
                 "the original doesn't contain.", ["data/teach/qa_short.jsonl"]),
     "hamexplain": ("Writes tutor-style explanations for the 1,389 ham radio exam questions without diagrams, each "
                    "checked against the official answer key and the cited FCC rule.", ["data/teach/ham_explain.jsonl"]),
+    "codegen": ("Writes v0.2 coding conversations, each built and run for real in the Debian coding lab "
+                "(made to look like a Flipper One): C/C++, Python, Rust, JavaScript, Go, Bash, web pages, ROS 2 "
+                "and every FlipCTL component (panel apps, D-Bus, sysfs, GPIO, MCU protobuf, .deb packaging). "
+                "Teacher: Laguna S 2.1. Starts after phishgen.", ["logs/jobs/codegen.log"]),
+    "phishgen": ("Writes phishing-check samples: real phishing emails, links and pages plus written legitimate "
+                 "ones and harmless test attachments, each answer checked against the known verdict.",
+                 ["data/gen_phish/phish.jsonl"]),
+    "release": ("v0.1 release: trains every Delphyn fine-tune one at a time (Gemma 4 E2B, LFM2.5, Granite 4.1 3B, "
+                "LFM3, Gemma 4 E4B, Dory, Gemma 4 26B A4B, Inkling 2 Mini), exports GGUF + RKLLM, writes the cards "
+                "and uploads to Hugging Face. Step markers in runs/release/, step logs in logs/release/.",
+                ["logs/jobs/release.log"]),
     "dashboard": ("Serves this dashboard at http://127.0.0.1:8099 (no wake lock).", []),
     "backup": ("Every hour, backs up the generated data and project code to the private Hugging Face dataset "
                "repo (no wake lock).", ["logs/jobs/backup.log"]),
@@ -109,15 +120,15 @@ JOB_INFO = {  # one sentence per job, shown on the dashboard
     "rkllm-noemb": ("Second attempt at the RKLLM export of E2B without embedding tables (same toolkit crash).",
                     ["runs/rkllm-noemb"]),
     "compare8gb": ("Measured base Gemma 4 E2B Q8_0 vs E4B Q4_K_M on the CPU for the 8 GB tier: peak RAM, "
-                   "KaliBench and the tool eval.", ["runs/eval/8gb-e2b-q8", "runs/eval/8gb-e4b-q4"]),
-    "npu8eval": ("Base-model evals on the CPU for the 8 GB lineup (Granite, LFM2.5, E4B QAT, now also Gemma 4 "
+                   "the command benchmark and the tool eval.", ["runs/eval/8gb-e2b-q8", "runs/eval/8gb-e4b-q4"]),
+    "npu8eval": ("Base-model evals on the CPU for the 8 GB lineup (Granite, E4B QAT, now also Gemma 4 "
                  "26B); paused for the generator, reruns during training.", ["runs/eval"]),
     "benchteacher": ("Speed-tested teacher setups (container vs host driver, 8 vs 4 slots, speculative "
                      "decoding) on real generator requests.", ["logs/bench_teacher.jsonl"]),
     "lagunatrial": ("Trial of Laguna S 2.1: speed, validating 100 Inkling samples, and an A/B as teacher "
                     "(kept Inkling as teacher, Laguna as validator).", ["runs/validate"]),
     "dllaguna": ("Downloaded Laguna S 2.1 (UD-IQ4_XS, 57.6 GB) for validation and judging.", ["models/laguna-s-2.1-gguf"]),
-    "dlbases": ("Downloaded the base weights for Granite 4.1 3B, LFM2.5 and the other new lineup models.", ["models"]),
+    "dlbases": ("Downloaded the base weights for Granite 4.1 3B and the other new lineup models.", ["models"]),
     "dlgemma26": ("Downloaded Gemma 4 26B A4B UD-IQ3_XXS (11.4 GB) for the 16 GB RAM test and base eval.",
                   ["models/gemma-4-26B-A4B-it-gguf"]),
     "dlgemma26bf16": ("Downloaded the full-precision Gemma 4 26B A4B weights (51.6 GB) for fine-tuning.",
@@ -133,6 +144,11 @@ JOB_INFO = {  # one sentence per job, shown on the dashboard
     "selftest": ("Tested that jobctl stops a training job gracefully (checkpoint saved on SIGTERM).", []),
     "lidtest": ("Tested that jobs keep the machine awake with the lid closed.", []),
 }
+# Jobs that must not appear in the published code (private projects) are described in a local
+# file outside the repository: {"job": ["description", ["log paths"]]}.
+_PRIVATE_JOBS = Path.home() / ".config/flipper-dashboard/private_jobs.json"
+if _PRIVATE_JOBS.exists():
+    JOB_INFO.update({k: (v[0], v[1]) for k, v in json.loads(_PRIVATE_JOBS.read_text()).items()})
 GEN_DESC = ("Generates tool-use training conversations (real lab tools, simulated hardware, every call "
             "schema-validated) into data/gen/{name}.jsonl.")
 _CPU = {}
@@ -678,14 +694,41 @@ def render(s):
     logs = "".join(f'<h2 style="margin-top:10px">{e(k)}</h2><pre>{e(chr(10).join(v))}</pre>' for k, v in s["logs"].items())
     parts.append(card("Recent log lines", logs, wide=True))
     return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="refresh" content="30"><title>Flipper LLM jobs</title><style>{CSS}{CHART_CSS}</style></head>
+<title>Flipper LLM jobs</title><style>{CSS}{CHART_CSS}</style></head>
 <body><header><h1>Flipper One LLM jobs</h1><span class="muted"><a href="/models">model plan</a> · <a href="/evals">evaluations</a> · updated {e(s["time"])} · refreshes every 30 s</span></header>
-<main>{"".join(parts)}</main>{CHART_JS}</body></html>'''
+<main>{"".join(parts)}</main>{CHART_JS}{REFRESH_JS}</body></html>'''
 
 
 # --- History sampler + charts ------------------------------------------------------------------
 import threading  # noqa: E402
 
+# Live refresh without reloading: every 30 s fetch the page and swap <main> + the header line in
+# place, so the scroll position, open <details> and any text selection stay put (a meta refresh
+# reloads the page and can jump back to the top). Falls back to a plain reload if the fetch fails.
+REFRESH_JS = """<script>
+(function(){
+  function key(d,i){var s=d.querySelector('summary');return (s?s.textContent.trim():'')+'#'+i;}
+  async function tick(){
+    if(document.hidden) return;
+    var sel=window.getSelection(); if(sel && String(sel).length) return;  // don't clobber a selection
+    try{
+      var r=await fetch(location.href,{cache:'no-store'}); if(!r.ok) return;
+      var doc=new DOMParser().parseFromString(await r.text(),'text/html');
+      var open={}; document.querySelectorAll('main details').forEach(function(d,i){open[key(d,i)]=d.open;});
+      var x=window.scrollX, y=window.scrollY;
+      var m=document.querySelector('main'), nm=doc.querySelector('main');
+      var h=document.querySelector('header .muted'), nh=doc.querySelector('header .muted');
+      if(m && nm){ m.replaceWith(nm); }
+      if(h && nh){ h.replaceWith(nh); }
+      document.querySelectorAll('main details').forEach(function(d,i){var k=key(d,i); if(k in open) d.open=open[k];});
+      if(window.initCharts) window.initCharts(document.querySelector('main'));
+      window.scrollTo(x,y);
+    }catch(e){}
+  }
+  setInterval(tick,30000);
+  document.addEventListener('visibilitychange',function(){if(!document.hidden) tick();});
+})();
+</script>"""
 from dash_charts import (CHART_CSS, CHART_JS, bar_compare, dot_chart, fmt_num, line_chart,  # noqa: E402
                          tiles)
 
@@ -875,8 +918,8 @@ def quant_charts(results):
 
 def eval_compare_chart(reports):
     """reports: {model: report.json dict}: rates on a 0-100% scale, one chart."""
-    metrics = [("KaliBench: shell call", "kalibench", "shell_call"), ("KaliBench: right executable", "kalibench", "exe_match"),
-               ("KaliBench: flag F1", "kalibench", "flag_f1"), ("Tools: right action", "tools", "action_ok"),
+    metrics = [("Command benchmark: shell call", "cmdbench", "shell_call"), ("Command benchmark: right executable", "cmdbench", "exe_match"),
+               ("Command benchmark: flag F1", "cmdbench", "flag_f1"), ("Tools: right action", "tools", "action_ok"),
                ("Tools: right tool", "tools", "tool_match"), ("Tools: valid schema", "tools", "schema_ok")]
 
     def get(rep, suite, key):
@@ -886,9 +929,9 @@ def eval_compare_chart(reports):
         return v * 100 if isinstance(v, (int, float)) else None
     series = [(m, [get(rep, su, k) for _, su, k in metrics]) for m, rep in reports.items()]
     body = bar_compare("Accuracy (%)", [lab for lab, _, _ in metrics], series, fmt=lambda v: f"{v:.0f}%", x_max=100)
-    lat = [(m, rep.get("kalibench", {}).get("all", {}).get("latency_s")) for m, rep in reports.items()]
+    lat = [(m, rep.get("cmdbench", {}).get("all", {}).get("latency_s")) for m, rep in reports.items()]
     if any(v for _, v in lat):
-        body += bar_compare("KaliBench latency per request (s, lower is better)", ["latency"],
+        body += bar_compare("Command benchmark latency per request (s, lower is better)", ["latency"],
                             [(m, [v]) for m, v in lat], fmt=lambda v: f"{v:.1f} s")
     return body
 
@@ -1083,7 +1126,7 @@ def render_job(s, name):
             f = ROOT / f"runs/eval/8gb-{m}/report.json"
             if f.exists():
                 rep = json.loads(f.read_text())
-                summary = {"kalibench": rep.get("kalibench", {}).get("all"), "tools": rep.get("tools", {}).get("overall")}
+                summary = {"cmdbench": rep.get("cmdbench", {}).get("all"), "tools": rep.get("tools", {}).get("overall")}
                 reps.append(f"<h2>{e(m)}</h2><pre>{e(json.dumps(summary, indent=1))}</pre>")
         loaded = {m: json.loads((ROOT / f"runs/eval/8gb-{m}/report.json").read_text())
                   for m in ("e2b-q8", "e4b-q4") if (ROOT / f"runs/eval/8gb-{m}/report.json").exists()}
@@ -1121,7 +1164,7 @@ def render_evals():
             body += card(title, eval_compare_chart(have), wide=True)
     rows = []
     for n, r in reports.items():
-        kb = r.get("kalibench", {}).get("all", {})
+        kb = r.get("cmdbench", {}).get("all", {})
         tl = r.get("tools", {}).get("overall", {})
         pc = lambda v: f"{v * 100:.0f}%" if isinstance(v, (int, float)) else "—"
         rows.append(f"<tr><td>{e(n)}</td><td>{e(r.get('time', ''))}</td><td>{pc(kb.get('shell_call'))}</td>"
@@ -1177,11 +1220,11 @@ def render_page(title, body, back=False):
     nav = '<a href="/">all jobs</a> | ' if back else ""
     return ('<!doctype html><html><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            f'<meta http-equiv="refresh" content="30"><title>{e(title)}</title>'
+            f'<title>{e(title)}</title>'
             f'<style>{CSS}{CHART_CSS}</style></head>'
             f'<body><header><h1>{e(title)}</h1><span class="muted">{nav}updated '
             f'{time.strftime("%H:%M:%S")}, refreshes every 30 s</span></header>'
-            f'<main>{body}</main>{CHART_JS}</body></html>')
+            f'<main>{body}</main>{CHART_JS}{REFRESH_JS}</body></html>')
 
 
 class Handler(BaseHTTPRequestHandler):

@@ -20,6 +20,7 @@ from the repo too (only inside the published folders). The docs site is rebuilt 
 when its output changed.
 """
 import argparse
+import json
 import hashlib
 import os
 import re
@@ -38,12 +39,54 @@ DENY_FILE = Path.home() / ".config/flipper-publish/deny_patterns"
 PUBLISH = [("scripts", "scripts"), ("docs", "docs"), ("release/cards", "release/cards"),
            ("release/inkling/LICENSE", "release/inkling/LICENSE"),
            ("release/code_repo/README.md", "README.md"), ("release/code_repo/LICENSE", "LICENSE"),
-           ("lab/lab.sh", "lab/lab.sh"), ("lab/kali", "lab/kali"), ("lab/targets", "lab/targets"),
+           ("lab/lab.sh", "lab/lab.sh"), ("lab/debian", "lab/debian"), ("lab/targets", "lab/targets"),
            ("data/ref/flipper_zero_cli.md", "data/ref/flipper_zero_cli.md"),
            ("data/ref/flipper_zero_formats.md", "data/ref/flipper_zero_formats.md")]
 PUBLISH_GLOBS = [("tools", "*.py", "tools"), ("data/tools", "*.py", "data/tools"), ("data/tools", "*.json", "data/tools")]
 # Remote files under these are deleted when they no longer exist locally.
-DELETE_PATTERNS = ["scripts/**", "docs/**", "release/**", "tools/**", "lab/**", "data/**"]
+DELETE_PATTERNS = ["scripts/**", "docs/**", "release/**", "tools/**", "lab/**", "data/**", "app/**"]
+# The Delphyn app (app/) and its README section are published with the code (user 2026-12-05).
+APP_FILES = ["delphyn.py", "install.sh", "install.ps1", "manifest.json"]
+APP_README = """## Run the models on your computer (one script)
+
+The Delphyn app sets up everything on a new computer and opens a chat window: the llama.cpp engine
+for your system (NVIDIA, Vulkan, Apple Metal or CPU), the models you choose (GGUF files, with a short
+description of each before anything downloads) and the knowledge base the models search. No admin
+rights needed; everything lives in one folder (`~/.delphyn`, or `%LOCALAPPDATA%\\Delphyn` on Windows).
+
+Linux and macOS:
+
+```sh
+curl -LsSf https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.sh | sh
+```
+
+Windows (x64 and ARM64), in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.ps1 | iex"
+```
+
+Afterwards:
+
+| Command | What it does |
+|---|---|
+| `delphyn start` | Checks everything is installed (fixes what's missing), starts the model, opens the chat window |
+| `delphyn stop` | Stops it (Ctrl+C in its terminal, or Quit in the window, does the same) |
+| `delphyn models` | Add or remove models |
+| `delphyn check` / `delphyn update` | Look for newer models, engine, knowledge base or app / install them (asks first) |
+| `delphyn login` | Log in to Hugging Face, for knowledge datasets that need you to accept their terms |
+
+On Windows, use the **Delphyn Chat** Start menu entry, or `%LOCALAPPDATA%\\Delphyn\\delphyn.cmd start`.
+
+This is a preview for trying the models on a PC: only the `knowledge` tool works (the model is told the
+other tools aren't available yet). All twelve Delphyn models are listed: models still in training show
+"coming soon", and the Dory-based models are unavailable for inference until llama.cpp supports them.
+The app's code is in [`app/`](app/).
+
+"""
+
+
+
 SKIP = shutil.ignore_patterns("__pycache__", "*.pyc", ".cache", ".ipynb_checkpoints")
 SECRETS = [r"\bhf_[A-Za-z0-9]{30,}", r"\bgh[pousr]_[A-Za-z0-9]{30,}", r"\bsk-[A-Za-z0-9_-]{20,}",
            r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"\bAKIA[0-9A-Z]{16}\b"]
@@ -65,6 +108,13 @@ def stage(dst):
         (dst / rel).mkdir(parents=True, exist_ok=True)
         for f in sorted((ROOT / src).glob(pat)):
             shutil.copy2(f, dst / rel / f.name)
+    readme = dst / "README.md"
+    subprocess.run([sys.executable, str(ROOT / "scripts/build_app_manifest.py")], check=True,
+                   capture_output=True)  # refresh the manifest and the embedded UI
+    (dst / "app").mkdir(exist_ok=True)
+    for f in APP_FILES:
+        shutil.copy2(ROOT / "app" / f, dst / "app" / f)
+    readme.write_text(readme.read_text().replace("<!-- delphyn-app -->\n", APP_README))
 
 
 def scan(dst):
@@ -74,6 +124,9 @@ def scan(dst):
     pats = [(re.compile(p, re.I), "personal identifier") for p in deny] + \
            [(re.compile(p), "secret") for p in SECRETS] + \
            [(re.compile(re.escape(str(Path.home())) + r"\b"), "home-folder path")]
+    policy = ROOT / "data/policy/blocked_terms.json"  # terms the project never publishes (outside the repo)
+    if policy.exists():
+        pats.append((re.compile(json.loads(policy.read_text())["drop"]), "blocked term"))
     hits = []
     for f in sorted(dst.rglob("*")):
         if not f.is_file():

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LoRA SFT for the Flipper One models (Gemma 4 E2B/E4B, LFM3, LFM2.5, Granite 4.1, Inkling 2 Mini) on the Z13 (ROCm).
+"""LoRA SFT for the Flipper One models (Gemma 4 E2B/E4B/26B A4B, LFM3, LFM2.5, Granite 4.1, Dory 1.0 4B, Inkling 2 Mini) on the Z13 (ROCm).
 
 Input: data/sft/<model>.jsonl, one conversation per line:
   {"messages": [...OpenAI format...], "tools": [...] | null, "reasoning": [...] | null, "source": ".."}
@@ -18,6 +18,10 @@ Usage:
   envs/train/bin/python scripts/train_sft.py --model gemma   [--max-steps 20] [--resume]
   envs/train/bin/python scripts/train_sft.py --model inkling [--with-reasoning]
 """
+import os as _os
+# ROCm (gfx1151): PyTorch keeps the flash / memory-efficient SDPA kernels off unless this is set,
+# and falls back to the slow math path. Must be set before torch is imported.
+_os.environ.setdefault("TORCH_ROCM_AOTRITON_ENABLE_EXPERIMENTAL", "1")
 import argparse
 import glob
 import json
@@ -52,10 +56,23 @@ CFG = {
         base=ROOT / "models/granite-4.1-3b", loader=AutoModelForCausalLM,
         targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
         r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
-    "lfm25": dict(  # 8 GB NPU option B (Lfm2 architecture, native in RKLLM)
+    "lfm25": dict(  # 4 GB NPU default option (Lfm2 architecture, native in RKLLM)
         base=ROOT / "models/lfm2.5-1.2b", loader=AutoModelForCausalLM,
         targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|out)_proj|conv\.(in|out)_proj|feed_forward\.w[123])",
         r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
+    "dory": dict(  # Delphyn Micro/Nano Antarctic (escalation, CPU GGUF). Looped model: 16 input, 40
+        # recurrent (run twice per token) and 16 output layers; LoRA on attention (incl. its output
+        # gate) and MLP of every layer, so the looped block is adapted in both passes.
+        base=ROOT / "models/dory-1.0-4b", loader=AutoModelForCausalLM,
+        targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o|gate)_proj|mlp\.(gate|up|down)_proj)",
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2,
+        template_kwargs={"enable_thinking": False}),
+    "gemma26": dict(  # Delphyn Mini Arctic (16 GB escalation, CPU GGUF ~3-bit). MoE: attention + the
+        # shared dense MLP get LoRA; the 128 routed experts and the router stay frozen.
+        base=ROOT / "models/gemma-4-26B-A4B-it", loader=AutoModelForCausalLM,
+        targets=r"model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
+        r=32, alpha=64, lr=5e-5, max_len=8192, batch_tokens=16384, epochs=1,
+        gen_prefill="<|channel>thought\n<channel|>"),
     "inkling": dict(
         base=ROOT / "models/inkling-2-mini-bf16", loader=AutoModelForImageTextToText,
         targets=r"model\.language_model\.layers\.\d+\.self_attn\.(q_proj|k_proj|v_proj|o_proj)\.(linear|gate_proj)",
@@ -64,6 +81,7 @@ CFG = {
 
 
 TEMPLATE_KW = {}  # per-model chat template options, set in main()
+GEN_PREFILL = {"text": ""}  # per-model, set in main() from CFG["gen_prefill"]
 INKLING_LIKE = set()  # template option names the current model understands (reasoning_effort)
 
 
@@ -113,10 +131,14 @@ def _encode(tok, rec, max_len, with_reasoning, strip_call_text):
             continue
         prefix = render(tok, msgs[:i], tools, True, effort)
         upto = render(tok, msgs[:i + 1], tools, False, effort)
-        if not prefix.startswith(prev) or not upto.startswith(prefix):
+        # GEN_PREFILL: text the generation prompt adds that a finished turn doesn't keep (Gemma 4
+        # 26B's empty thought channel). The answer is trained after it, as the model sees it live.
+        pf = GEN_PREFILL["text"]
+        core = prefix[:-len(pf)] if pf and prefix.endswith(pf) else prefix
+        if not core.startswith(prev) or not upto.startswith(core):
             return "unstable"
         pieces.append((prefix[len(prev):], False))
-        pieces.append((upto[len(prefix):], True))
+        pieces.append((upto[len(core):], True))
         prev = upto
     if not pieces:
         return None
@@ -242,9 +264,15 @@ def main():
     ap.add_argument("--ckpt-minutes", type=int, default=30, help="also checkpoint this often")
     ap.add_argument("--battery-pct", type=int, default=25, help="stop if on battery at/below this")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--sample-frac", type=float, default=1.0,
+                    help="train on a seeded random fraction of the training examples (v0.1: 0.25)")
+    ap.add_argument("--epochs", type=float, default=None, help="override CFG epochs (v0.1: 1)")
+    ap.add_argument("--eval-n", type=int, default=60, help="held-out examples for eval loss")
+    ap.add_argument("--evals", type=int, default=4, help="eval (and checkpoint) this many times")
     a = ap.parse_args()
     c = CFG[a.model]
     TEMPLATE_KW.update(c.get("template_kwargs", {}))
+    GEN_PREFILL["text"] = c.get("gen_prefill", "")
     if a.model == "inkling":
         INKLING_LIKE.add("reasoning_effort")
     data = Path(a.data or ROOT / f"data/sft/{a.model}.jsonl")
@@ -276,8 +304,10 @@ def main():
         torch.save(examples, cache)
         print(f"tokenized {len(examples)} examples ({skipped} skipped, {stats}) in {time.time() - t:.0f}s")
     random.Random(a.seed).shuffle(examples)
-    n_eval = min(500, max(20, len(examples) // 50))
+    n_eval = min(a.eval_n, len(examples) // 10)
     eval_set, train_set = examples[:n_eval], examples[n_eval:]
+    if a.sample_frac < 1:
+        train_set = train_set[:max(1, round(len(train_set) * a.sample_frac))]  # already shuffled (seeded)
     n_tok = sum(len(e["input_ids"]) for e in train_set)
     print(f"train {len(train_set)} ({n_tok / 1e6:.1f}M tokens), eval {len(eval_set)}")
 
@@ -292,17 +322,22 @@ def main():
     avg_len = n_tok / max(1, len(train_set))
     accum = max(1, round(c["batch_tokens"] / avg_len))
     steps_per_epoch = math.ceil(len(train_set) / accum)
+    total_steps = max(1, math.ceil(steps_per_epoch * (a.epochs or c["epochs"])))
     args = TrainingArguments(
         output_dir=str(out), per_device_train_batch_size=1, per_device_eval_batch_size=1,
-        gradient_accumulation_steps=accum, num_train_epochs=c["epochs"], max_steps=a.max_steps,
-        learning_rate=c["lr"], lr_scheduler_type="cosine", warmup_ratio=0.03, weight_decay=0.0,
+        gradient_accumulation_steps=accum, num_train_epochs=a.epochs or c["epochs"], max_steps=a.max_steps,
+        learning_rate=c["lr"], lr_scheduler_type="cosine", warmup_steps=0.03,  # < 1 = fraction of steps (transformers 5)
+        weight_decay=0.0,
         bf16=True, gradient_checkpointing=True,
         gradient_checkpointing_kwargs={"use_reentrant": False},
-        logging_steps=5, eval_strategy="steps", eval_steps=max(20, steps_per_epoch // 10),
-        save_strategy="steps", save_steps=max(20, steps_per_epoch // 10), save_total_limit=3,
-        group_by_length=True, length_column_name="input_ids", report_to="none",
+        logging_steps=5, eval_strategy="steps", eval_steps=max(10, total_steps // a.evals),
+        save_strategy="steps", save_steps=max(10, total_steps // a.evals), save_total_limit=3,
+        # plain random order: with one conversation per step, length grouping saves no padding and
+        # its long-to-short sweeps (blocks of ~50 steps) made the loss curve a sawtooth
+        report_to="none",
         include_num_input_tokens_seen=True,
-        dataloader_num_workers=2, remove_unused_columns=False, seed=a.seed)
+        dataloader_num_workers=0,  # workers die on a job stop (SIGTERM to the whole unit) before the stop checkpoint
+         remove_unused_columns=False, seed=a.seed)
     print(f"accumulation {accum} (~{accum * avg_len:.0f} tokens/step), {steps_per_epoch} steps/epoch")
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
         signal.signal(sig, _request_stop)
@@ -310,6 +345,8 @@ def main():
                       data_collator=TokenBudgetCollator(tok.pad_token_id),
                       callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)])
     resume = None if a.fresh else latest_checkpoint(out)
+    if not resume:  # a fresh run starts a fresh curve (the dashboard plots metrics.jsonl)
+        (out / "metrics.jsonl").unlink(missing_ok=True)
     print(f"[train] {'resuming from ' + resume if resume else 'starting fresh'}", flush=True)
     trainer.train(resume_from_checkpoint=resume)
     if STOP["requested"]:

@@ -21,7 +21,7 @@ read, never written.
 `{"messages", "tools", "reasoning": null, "source"}`. The message shape is the same as `data/gen`:
 tool calls are `{"type":"function","function":{"name","arguments":<dict>}}` and tool results are
 `{"role":"tool","name","content":<str>}`. train_sft trains every assistant turn and never renders
-anything after the last assistant message. So **records that end on a tool call (KaliBench,
+anything after the last assistant message. So **records that end on a tool call (cmdbench,
 nl2bash, xlam, escalate) end there**. The call is trained and no tool output is invented. All
 records were encoded with `train_sft.encode` itself (the same masks training will use). The
 samples confirm that for every template the trained span of a final call contains the call plus
@@ -49,7 +49,7 @@ Gemma by source (the other models are within a few % of this; see stats.json):
 | gen (generated tool conversations) | 1,600 | 6.08M | 527K | 733 |
 | gen-x2 (upsampled copy) | 1,601 | 6.08M | 527K | 714 |
 | gen-escalate | 102 | 0.30M | 6.6K | 102 |
-| kalibench (train split) | 1,000 | 2.82M | 31K | 533 |
+| cmdbench (train split) | 1,000 | 2.82M | 31K | 533 |
 | nl2bash | 400 | 1.12M | 12K | 205 |
 | xlam | 400 | 0.15M | 17K | own tools |
 | glaive v2 | 300 | 0.09M | 28K | own tools |
@@ -101,15 +101,15 @@ output (for example `dig` output).
   (it expects escalate for every complex request when escalate is offered). Every other record that uses our tools gets
   the full list on ~50% of samples, chosen deterministically per sample. ARVO code-review Q&A is never
   offered escalate (it is exactly the "tricky code" escalate describes).
-- **KaliBench routing.** kali_tool if the executable is in gen_tool_data's routing set
-  (KALI_HAZARD ∪ KALI_PASSIVE ∪ the curated list) and has no shell syntax, otherwise
-  linux_command. The result is only **16 of 1,000 kali_tool**: KaliBench train covers 962 mostly niche
+- **cmdbench routing.** security_tool if the executable is in gen_tool_data's routing set
+  (SEC_HAZARD ∪ SEC_PASSIVE ∪ the curated list) and has no shell syntax, otherwise
+  linux_command. The result is only **16 of 1,000 security_tool**: cmdbench train covers 962 mostly niche
   executables (gdb, llvm-*, readpe, ...), and few of them are in the routing set. I capped the set at 2 per
   executable, preferred PASS_EXECUTED rows, and dropped 53 train rows whose query or command also occurs in test.
 - **nl2bash-verified.** Each row is a sandbox task. I used the manifest's *original* NL2Bash pair.
   The "mutated" pairs read like harness chores ("… produce a sandboxes task in /output/generated_task").
   The originals are not the execution-verified part and NL2Bash is known to be noisy.
-- **System prompts.** Generated data, KaliBench, nl2bash and Q&A use `gen_tool_data.SYSTEM` with
+- **System prompts.** Generated data, cmdbench, nl2bash and Q&A use `gen_tool_data.SYSTEM` with
   our tools. xlam, glaive and hermes have no system prompt, because the Flipper prompt would contradict their
   tools. Nemotron keeps its own policy system prompt.
 - **Nemotron.** I used one record per trajectory (the deepest step) and dropped the reasoning items.
