@@ -1076,7 +1076,12 @@
    "model_page": "https://huggingface.co/espressocheese/delphyn-mini-antarctic",
    "base_model": "Inkling 2 Mini",
    "about": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
-   "license": "CC BY-NC 4.0 (non-commercial)"
+   "license": "CC BY-NC 4.0 (non-commercial)",
+   "draft": {
+    "file": "dspark-Inkling-2-Mini-Q8_0.gguf",
+    "spec_type": "draft-dspark",
+    "enabled": false
+   }
   }
  ],
  "knowledge": {

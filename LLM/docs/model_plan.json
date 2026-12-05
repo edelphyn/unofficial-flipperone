@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-04",
+ "updated": "2026-12-05",
  "release": "Hugging Face, non-commercial license; one shared tool set for every model, plus a generic `escalate` tool whose target the user configures",
  "tiers": [
   {
@@ -264,6 +264,11 @@
    "name": "Voice (speech in, optional speech out)",
    "decided": "2026-12-05",
    "summary": "On-device speech recognition feeding the Delphyn model (and optionally Needle 3 for instant commands), plus optional text-to-speech for answers. Main risk (user): jargon (nmap, tshark, Sub-GHz, rclcpp, FlipCTL, CLI flags, hex/IPs). Plan: (1) pick a small non-Chinese ASR model that runs on the CPU or RK3576 NPU and measure word error on a Flipper/coding jargon test set; (2) vocabulary biasing (prompt/hotword list built from tools.json, tldr/man command names, the Flipper glossary); (3) let the Delphyn model repair misheard terms from context (\"and map\" -> nmap), trained with noisy-transcript variants of our requests; (4) if still weak, fine-tune the ASR on synthetic speech of jargon-heavy requests (several voices/accents, noise). Spoken output should skip long command output and read summaries only. Research candidates when we get there (licenses + provenance checked first)."
+  },
+  {
+   "name": "Speculative decoding (drafting) for the CPU models",
+   "decided": "2026-12-05",
+   "summary": "Draft-then-verify decoding to speed up the CPU-only models (generation there is memory-bound). Final choices are made from measurements ON REAL FLIPPER ONE HARDWARE (RK3576: acceptance rate, tok/s, RAM left beside the main model, NPU/CPU split), not from PC numbers (user 2026-12-05); PC results only pick the candidates. Candidates: (1) Inkling 2 Mini's built-in DSpark draft head (3 layers, block 8, 0.5 GB Q8_0; llama.cpp --spec-type draft-dspark): v0.1 ships the stock head and measures it on the PC; v0.2 retrains the head on the fine-tuned model's hidden states/outputs (self-distillation on our data; llama.cpp has no training code for it). (2) Gemma 4 models: Gemma 3 270M as a draft (97.6% identical token ids; differs only in Gemma 4's tool-call special tokens, so it must be fine-tuned on our data); first verify llama.cpp accepts the vocab. (3) Dory: self-drafting at 1 loop verified at 2-4 loops (same weights, no extra RAM); needs engine work, ties into automatic loop control. (4) Everything else (LFM3, Granite): prompt-lookup / n-gram drafting (llama.cpp ngram-* spec types), free and good at copying tool results, paths and JSON. Ship a draft only where the device measurement shows a real speedup."
   }
  ],
  "eval_plan": {

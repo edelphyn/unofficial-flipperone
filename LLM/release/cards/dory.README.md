@@ -58,12 +58,12 @@ Thinking Machines do not endorse this project. "Delphyn Nano", "Delphyn Micro" a
 
 **Docs website:** https://espressocheese-flipper-one-assistant-docs.static.hf.space
 
-**Source code:** [espressocheese/flipper-one-llm](https://huggingface.co/espressocheese/flipper-one-llm)
+**Source code:** [unofficial-flipperone on GitHub (LLM folder)](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/tree/LLM/LLM)
 (Apache-2.0): data generator, validation, training and export scripts. To fine-tune a different
 base model yourself, see
-[docs/CUSTOM_MODELS.md](https://huggingface.co/espressocheese/flipper-one-llm/blob/main/docs/CUSTOM_MODELS.md).
+[docs/CUSTOM_MODELS.md](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/blob/LLM/LLM/docs/CUSTOM_MODELS.md).
 Every training data source, how it was generated and its license:
-[docs/DATA_SOURCES.md](https://huggingface.co/espressocheese/flipper-one-llm/blob/main/docs/DATA_SOURCES.md).
+[docs/DATA_SOURCES.md](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/blob/LLM/LLM/docs/DATA_SOURCES.md).
 
 ## Tools
 

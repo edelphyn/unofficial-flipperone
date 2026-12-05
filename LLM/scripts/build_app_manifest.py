@@ -115,6 +115,8 @@ def main():
                 "license": "CC BY-NC 4.0 (non-commercial)"
                            + (f"; the upstream {up_lic.group(1)} also applies" if up_lic else ""),
             }
+            if s.get("inkling"):  # built-in draft head; enabled once measured (scripts/bench_draft.py)
+                entry["draft"] = {"file": R.INKLING_DRAFT.name, "spec_type": "draft-dspark", "enabled": False}
             if src_key != key:
                 other = re.search(r"^# (.+)$", (ROOT / f"release/cards/{src_key}.md").read_text(), re.M).group(1)
                 entry["shares_file_with"] = build_cards.REPOS[src_key].replace("delphyn-", "")

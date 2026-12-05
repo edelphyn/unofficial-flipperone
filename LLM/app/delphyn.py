@@ -539,6 +539,11 @@ def download_model(entry, rem):
     else:
         say(f"Downloading {entry['name']}: {rem['file']} ({human(rem['size'])})")
         path = Path(hf_hub_download(entry["repo"], rem["file"], local_dir=str(dest.parent)))
+    dr = entry.get("draft") or {}
+    if dr.get("enabled"):
+        from huggingface_hub import hf_hub_download as dl
+        say(f"Downloading the draft model for faster answers: {dr['file']}")
+        dl(entry["repo"], dr["file"], local_dir=str(dest.parent))
     st = state()
     for e in manifest()["models"]:  # models that share this file are installed too
         if e["repo"] == entry["repo"] and re.match(e["file_regex"], rem["file"]):
@@ -991,6 +996,11 @@ class Engine:
                 cmd = [eng["server"], "-m", rec["path"], "--jinja", "-c", ctx, "--port", str(self.port),
                        "--host", "127.0.0.1", "-np", "1", "--no-webui",
                        "-ngl", "99" if eng.get("gpu") and attempt == "gpu" else "0"]
+                dr = entry.get("draft") or {}
+                dfile = Path(rec["path"]).parent / dr.get("file", "") if dr.get("enabled") else None
+                if dfile and dfile.is_file():  # speculative decoding: a small draft proposes, the model checks
+                    cmd += ["-md", str(dfile), "--spec-type", dr["spec_type"],
+                            "-ngld", "99" if eng.get("gpu") and attempt == "gpu" else "0"]
                 if loops:  # Dory: loop count (1-4) and NVIDIA's settings for its llama.cpp support
                     cmd += ["--override-kv", f"dory.num_loops=int:{loops},dory.recurrent_kv_cache_mode=str:per_loop",
                             "--flash-attn", "off", "--no-context-shift"]
@@ -1334,6 +1344,13 @@ def ensure_ready(interactive=True):
     for e in have:
         if e["engine"] == "dory" and usable(e):
             engine_for(e, build=True)  # first start, or the pinned Dory engine changed
+    for e in have:  # a draft model switched on after the model was installed
+        dr, rec = e.get("draft") or {}, installed_model(state(), e)
+        if dr.get("enabled") and rec and not (Path(rec["path"]).parent / dr["file"]).is_file():
+            from huggingface_hub import hf_hub_download
+            say(f"Downloading the draft model for {e['name']} (faster answers): {dr['file']}")
+            with contextlib.suppress(Exception):
+                hf_hub_download(e["repo"], dr["file"], local_dir=str(Path(rec["path"]).parent))
     for e in have:  # files deleted by hand get re-downloaded
         rec = installed_model(state(), e)
         if not rec:

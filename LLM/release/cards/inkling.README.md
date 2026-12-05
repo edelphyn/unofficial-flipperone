@@ -86,12 +86,12 @@ Thinking Machines do not endorse this project. "Delphyn Nano", "Delphyn Micro" a
 
 **Docs website:** https://espressocheese-flipper-one-assistant-docs.static.hf.space
 
-**Source code:** [espressocheese/flipper-one-llm](https://huggingface.co/espressocheese/flipper-one-llm)
+**Source code:** [unofficial-flipperone on GitHub (LLM folder)](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/tree/LLM/LLM)
 (Apache-2.0): data generator, validation, training and export scripts. To fine-tune a different
 base model yourself, see
-[docs/CUSTOM_MODELS.md](https://huggingface.co/espressocheese/flipper-one-llm/blob/main/docs/CUSTOM_MODELS.md).
+[docs/CUSTOM_MODELS.md](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/blob/LLM/LLM/docs/CUSTOM_MODELS.md).
 Every training data source, how it was generated and its license:
-[docs/DATA_SOURCES.md](https://huggingface.co/espressocheese/flipper-one-llm/blob/main/docs/DATA_SOURCES.md).
+[docs/DATA_SOURCES.md](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/blob/LLM/LLM/docs/DATA_SOURCES.md).
 
 ## Tools
 
@@ -181,7 +181,7 @@ You are the assistant on a Flipper One, a pocket ARM Linux computer for networki
 
 ## License
 
-The stock preview file is Unsloth's unmodified quantization of Inkling 2 Mini and stays under the **Apache License 2.0** (copy in `LICENSE`). Thinking Machines' [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) also applies, to the stock and the fine-tuned weights alike. The fine-tuned v0.1 weights are released under **CC BY-NC 4.0**, like the other models in this family.
+The stock preview file is Unsloth's unmodified quantization of Inkling 2 Mini and stays under the **Apache License 2.0** (copy in `LICENSE`). Thinking Machines' [Model Acceptable Use Policy](https://thinkingmachines.ai/model-acceptable-use-policy/) also applies, to the stock and the fine-tuned weights alike. The fine-tuned v0.1 weights are released under **CC BY-NC 4.0** (copy in `LICENSE-CC-BY-NC`), like the other models in this family.
 
 
 **Upstream:** Inkling 2 Mini by Thinking Machines Lab, released under Apache 2.0. Its

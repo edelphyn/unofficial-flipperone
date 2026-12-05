@@ -65,6 +65,9 @@ ORDER = ["gemma", "lfm25", "lfm3", "dory", "inkling"]
 LATER = ["granite", "e4b", "gemma26"]
 # Per-model training budget: (sample fraction, extra train_sft args). Inkling (50 GB MoE): a short run.
 BUDGET = {"inkling": (0.05, ["--evals", "2", "--eval-n", "30"])}
+# Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
+# terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
+INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"
 TEACHER = ["tools/llama.cpp/build-vulkan/bin/llama-server", "-m", "models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf",
            "--jinja", "-ngl", "99", "-c", "147456", "--parallel", "3", "--host", "127.0.0.1", "--port", "8090", "-fa", "on"]
 
@@ -304,6 +307,13 @@ def files_section(key, m):
                 est = (f"~{sz + kv_gb(cfg, 4096) + 0.4:.1f} GB at 4K context, ~{sz + kv_gb(cfg, 16384) + 0.4:.1f} GB at 16K"
                        if cfg else "")
                 rows.append(f"| `{file_stem(key)}-{q}.gguf` | GGUF {q}, llama.cpp on the CPU | {sz:.2f} GB | {est} |")
+    if s.get("inkling") and INKLING_DRAFT.exists():
+        rows.append(f"| `{INKLING_DRAFT.name}` | Draft head for speculative decoding (stock, unmodified) | "
+                    f"{size_gb(INKLING_DRAFT):.2f} GB | +~{size_gb(INKLING_DRAFT) + 0.1:.1f} GB |")
+        notes.append("The draft file is Inkling 2 Mini's own DSpark draft head (Unsloth's unmodified export, Apache-2.0): "
+                     "`llama-server -m <model>.gguf -md dspark-Inkling-2-Mini-Q8_0.gguf --spec-type draft-dspark`. "
+                     "It was trained for the base model, so it accepts fewer tokens of the fine-tune; speedups are "
+                     "being measured and the final setup for the Flipper One will be tuned on the device.")
     if not rows:
         return None
     notes.append("GGUF memory is an estimate (file + 16-bit KV cache + ~0.4 GB), with llama.cpp's default "
@@ -312,8 +322,11 @@ def files_section(key, m):
             f"**{VERSION} is a very early release:** trained on the current Flipper One tool data, but not yet "
             "evaluated. Expect rough edges. Coding, ROS and FlipCTL skills come in the next version.\n\n"
             "| File | Format | Size | Memory in use (est.) |\n|---|---|---|---|\n" + "\n".join(rows) + "\n\n" +
-            "\n".join(f"- {n}" for n in notes) + "\n\nLicense files: `LICENSE` (CC BY-NC 4.0, our changes) and "
-            f"`UPSTREAM-LICENSE` ({s['name']}'s own license).\n")
+            "\n".join(f"- {n}" for n in notes) + "\n\n" + (
+                "License files: `LICENSE` (Apache-2.0, for the stock files) and `LICENSE-CC-BY-NC` (CC BY-NC 4.0, "
+                "the fine-tuned weights).\n" if s.get("inkling") else
+                "License files: `LICENSE` (CC BY-NC 4.0, our changes) and "
+                f"`UPSTREAM-LICENSE` ({s['name']}'s own license).\n"))
 
 
 # --- upload -------------------------------------------------------------------------------------
@@ -374,6 +387,8 @@ def do_upload(m, upload=True):
         for q, ks in s["gguf"].items():
             if k in ks and gguf_path(m, q).exists():
                 link(gguf_path(m, q), stage / f"{file_stem(k)}-{q}.gguf")
+        if s.get("inkling") and INKLING_DRAFT.exists():
+            link(INKLING_DRAFT, stage / INKLING_DRAFT.name)
         if not scan_ok(stage):
             ok = False
             continue
