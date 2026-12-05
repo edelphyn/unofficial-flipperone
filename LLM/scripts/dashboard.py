@@ -237,11 +237,30 @@ def job_progress(name, log):
             if ms:
                 return phase, (ms[-1] if isinstance(ms[-1], str) and "/" in ms[-1] else ""), {}
         return "starting", "", {}
-    st = ROOT / f"runs/{name}/status.json"
-    if st.exists():
+    run = (name[6:] + "-sft" if name.startswith("train-") else
+           name[8:] + "-sft" if name.startswith("release-") else name)
+    st = ROOT / f"runs/{run}/status.json"
+    if st.exists() and (not name.startswith("release-") or "-train]" in log[-3000:]):
         d = json.loads(st.read_text())
-        return d["phase"], f"step {d['step']}/{d['max_steps']} · loss {d['loss']}", d
+        eta = train_eta(ROOT / f"runs/{run}", d)
+        if eta is not None:
+            d["eta_h"] = eta
+        return (d["phase"], f"step {d['step']}/{d['max_steps']} · loss {fmt_num(d['loss']) if d.get('loss') else '—'}"
+                + (f" · {fmt_eta(eta)}" if eta is not None else ""), d)
     return "running", "", {}
+
+
+def train_eta(run_dir, status):
+    """Hours left from the median time per step over the last logs (ignores stop/resume pauses)."""
+    try:
+        mets = [json.loads(l) for l in (run_dir / "metrics.jsonl").read_text().splitlines()[-40:]]
+    except (OSError, ValueError):
+        return None
+    pts = [(m["t"], m["step"]) for m in mets if "loss" in m and m.get("t")][-8:]
+    rates = sorted((t2 - t1) / (s2 - s1) for (t1, s1), (t2, s2) in zip(pts, pts[1:]) if s2 > s1)
+    if not rates or not status.get("max_steps"):
+        return None
+    return max(0, status["max_steps"] - (status.get("step") or 0)) * rates[len(rates) // 2] / 3600
 
 
 NOISE = re.compile(r"slot (print_timing|update_slots|launch_slot|release)|srv\s+log_server|^\s*$")
@@ -488,10 +507,97 @@ def collect():
     gens = [Path(p).stem for p in glob.glob(str(ROOT / "data/gen/*.jsonl"))
             if "rejects" not in p and (JOBLOGS / f"{Path(p).stem}.log").exists()]
     jl = jobs()
-    return {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "jobs": jl, "machine": machine(),
+    if isinstance(jl, list):
+        for r in jl:
+            r["machine"] = "local"
+    remote_err = {}
+    for name, cfg in machines().get("remote", {}).items():
+        rows = remote_jobs(name, cfg)
+        if isinstance(rows, list):
+            jl = (jl if isinstance(jl, list) else []) + rows
+        else:
+            remote_err[name] = rows.get("error", "unreachable")
+    return {"remote_errors": remote_err, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "jobs": jl, "machine": machine(),
             "finished": finished_jobs({r["job"] for r in jl} if isinstance(jl, list) else set()),
             "teacher": teacher(), "generation": {g: generation(g) for g in gens}, "quant": quant(),
             "training": training(), "lab": lab(), "logs": tails()}
+
+
+# --- Other machines -------------------------------------------------------------------------
+# Jobs can also run on other machines (scripts/remote/machines.json, private): the dashboard asks each one's
+# copy of this script for its job list over SSH (--jobs-json) and mirrors its job logs and training metrics
+# into remote/<machine>/ for the job pages.
+MACHINES_FILE = ROOT / "scripts/remote/machines.json"
+SSH_CONFIG = ROOT / "scripts/remote/ssh_config"
+_REMOTE = {}  # machine -> (time, rows or error)
+# times on remote job rows are shown in this machine's time zone
+LOCAL_TZ = (subprocess.run(["timedatectl", "show", "-p", "Timezone", "--value"], capture_output=True, text=True)
+            .stdout.strip() or "UTC")
+
+
+def machines():
+    try:
+        return json.loads(MACHINES_FILE.read_text())
+    except (OSError, ValueError):
+        return {"local": "this machine", "remote": {}}
+
+
+def remote_jobs(name, cfg, refresh=False):
+    """Cached job list of another machine; refreshed by mirror_loop so page loads never wait on SSH."""
+    t, val = _REMOTE.get(name, (0, None))
+    if not refresh:
+        if val is None:
+            return {"error": "connecting..."}
+        if time.time() - t > 180:
+            return {"error": f"no answer for {int(time.time() - t)} s"}
+        return val
+    try:
+        out = subprocess.run(["ssh", "-F", str(SSH_CONFIG), "-o", "ConnectTimeout=15", cfg["ssh_host"],
+                              f"cd {cfg['root']} && TZ={LOCAL_TZ} envs/train/bin/python scripts/dashboard.py --jobs-json"],
+                             capture_output=True, text=True, timeout=40)
+        rows = json.loads(out.stdout) if out.returncode == 0 else {"error": (out.stderr or "ssh failed")[-300:]}
+    except (subprocess.TimeoutExpired, ValueError, OSError) as ex:
+        rows = {"error": str(ex)[:300]}
+    if isinstance(rows, list):
+        for r in rows:
+            r["machine"] = name
+        _REMOTE[name] = (time.time(), rows)
+    elif name not in _REMOTE:
+        _REMOTE[name] = (0, None)
+    return rows
+
+
+def mirror_dir(name):
+    return ROOT / "remote" / name
+
+
+def mirror_once():
+    for name, cfg in machines().get("remote", {}).items():
+        dst = mirror_dir(name)
+        (dst / "logs/jobs").mkdir(parents=True, exist_ok=True)
+        (dst / "runs").mkdir(parents=True, exist_ok=True)
+        rsh = f"ssh -F {SSH_CONFIG} -o ConnectTimeout=15"
+        sh("rsync", "-a", "-e", rsh, f"{cfg['ssh_host']}:{cfg['root']}/logs/jobs/", f"{dst}/logs/jobs/", timeout=120)
+        sh("rsync", "-a", "-e", rsh, "--include=*/", "--include=status.json", "--include=metrics.jsonl",
+           "--include=DONE", "--include=STOPPED", "--include=timebox.json", "--exclude=*", "--prune-empty-dirs",
+           f"{cfg['ssh_host']}:{cfg['root']}/runs/", f"{dst}/runs/", timeout=120)
+
+
+def mirror_loop():
+    n = 0
+    while True:
+        for name, cfg in machines().get("remote", {}).items():
+            try:
+                remote_jobs(name, cfg, refresh=True)
+            except Exception:  # noqa: BLE001
+                pass
+        if n % 2 == 0:  # logs and metrics every minute
+            try:
+                mirror_once()
+            except Exception:  # noqa: BLE001
+                pass
+        n += 1
+        time.sleep(30)
 
 
 # --- HTML ------------------------------------------------------------------------------------
@@ -565,6 +671,28 @@ def render(s):
             return (f'<div class="muted" style="font-size:12px;white-space:normal;max-width:420px">{e(d)}</div>'
                     if d else "")
 
+        def link(r):
+            m = r.get("machine", "local")
+            return f'/job/{e(r["job"])}' if m == "local" else f'/job/{e(m)}/{e(r["job"])}'
+
+        mcfg = machines()
+        mlabel = {"local": mcfg.get("local", "this machine"),
+                  **{k: v.get("label", k) for k, v in mcfg.get("remote", {}).items()}}
+        morder = ["local"] + list(mcfg.get("remote", {}))
+
+        def grouped(rs, render_row, ncols):
+            """Rows under one heading per machine (only machines with rows, plus unreachable ones)."""
+            out = ""
+            for m in morder:
+                mine = [r for r in rs if r.get("machine", "local") == m]
+                bad = s.get("remote_errors", {}).get(m)
+                if not mine and not bad:
+                    continue
+                out += (f'<tr><td colspan={ncols} style="padding-top:10px"><b>{e(mlabel.get(m, m))}</b>'
+                        + (f' <span class="pill bad">unreachable</span> <span class="muted">{e(bad[:160])}</span>' if bad else "")
+                        + '</td></tr>' + "".join(render_row(r) for r in mine))
+            return out
+
         def row(r):
             runtime = num(r["runtime_h"], ".1f") + (" h" if r["runtime_h"] is not None else "")
             cpu = num(r["cpu_pct"], ".0f", "…") + ("%" if r["cpu_pct"] is not None else "")
@@ -572,7 +700,7 @@ def render(s):
             flags = ("🔒" if r["wake_lock"] else "") + (f" ↻{r['restarts']}" if r["restarts"] not in ("0", None) else "")
             indent = f'<span class="muted" style="padding-left:{(r["level"] - 1) * 14}px">↳ </span>' if r["level"] else ""
             deps = ", ".join(d for d in r["deps"] if d in active_names) or "—"
-            return (f'<tr><td style="white-space:nowrap">{indent}<a href="/job/{e(r["job"])}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
+            return (f'<tr><td style="white-space:nowrap">{indent}<a href="{link(r)}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
                     f'<td class="muted">{e(deps)}</td><td>{pill(r)}</td>'
                     f'<td>{e(r["phase"])}</td><td>{e(r["progress"])}</td><td>{runtime}</td><td>{cpu}</td>'
                     f'<td>{ram}</td><td>{e(flags)}</td></tr>')
@@ -582,10 +710,9 @@ def render(s):
                    and r["job"] != "dashboard"]
         active_names = {r["job"] for r in j if r["state"] == "active"}
         queued = [r for r in j if r["state"] == "active" and r["phase"].startswith("waiting")]
-        rows = "".join(row(r) for r in running)
-        qrows = "".join(f'<tr><td><a href="/job/{e(r["job"])}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
-                        f'<td class="muted">{e(", ".join(d for d in r["deps"] if d in active_names) or "—")}</td><td>{e(r["progress"]) or "—"}</td></tr>'
-                        for r in queued)
+        rows = grouped(running, row, 9)
+        qrows = grouped(queued, lambda r: (f'<tr><td><a href="{link(r)}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
+                        f'<td class="muted">{e(", ".join(d for d in r["deps"] if d in active_names) or "—")}</td><td>{e(r["progress"]) or "—"}</td></tr>'), 3)
         queued_html = (f'<h2 style="margin-top:14px">Queued ({len(queued)})</h2>'
                        f'<table><tr><th>job</th><th>waits for</th><th>expected start</th></tr>{qrows}</table>'
                        if queued else "")
@@ -835,7 +962,16 @@ def training_detail(run_dir):
     tps = [m["tokens_per_s"] for m in train if m.get("tokens_per_s")]
     progress = status.get("progress") or 0
     el = status.get("elapsed_h")
-    eta = (el / progress - el) if el and progress else None
+    # Time left from the measured time per step over recent logs. (elapsed_h restarts at every resume while
+    # progress counts the whole run, so elapsed/progress badly underestimates after a resume.)
+    pts = [(m["t"], m["step"]) for m in train if m.get("t")][-8:]
+    eta = None
+    rates = sorted((t2 - t1) / (s2 - s1) for (t1, s1), (t2, s2) in zip(pts, pts[1:]) if s2 > s1)
+    if rates and status.get("max_steps"):  # median per-log rate: ignores stop/resume pauses
+        per_step = rates[len(rates) // 2]
+        eta = max(0, status["max_steps"] - (status.get("step") or 0)) * per_step / 3600
+    elif el and progress:
+        eta = el / progress - el
     head = tiles([
         ("step", f'{status.get("step", "—")} / {status.get("max_steps", "—")}', f"{progress * 100:.1f}%" if progress else ""),
         ("epoch", status.get("epoch", "—"), None),
@@ -1045,11 +1181,17 @@ def gen_detail(name, g):
             + report_card)
 
 
-def render_job(s, name):
+def render_job(s, name, machine="local"):
     jobs_list = s["jobs"] if isinstance(s["jobs"], list) else []
-    r = next((x for x in jobs_list if x["job"] == name), None)
-    if not r and (JOBLOGS / f"{name}.log").exists():
+    r = next((x for x in jobs_list if x["job"] == name and x.get("machine", "local") == machine), None)
+    base = ROOT if machine == "local" else mirror_dir(machine)
+    if not r and machine == "local" and (JOBLOGS / f"{name}.log").exists():
         r = finished_record(name)
+    if not r and machine != "local" and (base / f"logs/jobs/{name}.log").exists():
+        log = (base / f"logs/jobs/{name}.log").read_text(errors="replace")
+        r = {"job": name, "state": "finished", "sub": "", "paused": False, "since": "", "runtime_h": None,
+             "cpu_pct": None, "mem_gb": None, "procs": 0, "restarts": "—", "wake_lock": False, "phase": "finished",
+             "progress": last_line(log), "detail": {}, "command": "", "description": "", "outputs": []}
     if not r:
         return render_page(f"Job {name}", card("Not found", f"<p>No job named {e(name)}.</p>"), back=True)
     d = r["detail"] if isinstance(r["detail"], dict) else {}
@@ -1058,6 +1200,7 @@ def render_job(s, name):
         return f"{format(v, f)} {unit}" if v is not None else "—"
 
     info = (f'<div class="kv">'
+            f'<span>machine</span><span>{e(machines().get("local") if machine == "local" else machines().get("remote", {}).get(machine, {}).get("label", machine))}</span>'
             f'<span>state</span><span>{e(r["state"])}/{e(r["sub"])}{" (paused)" if r["paused"] else ""}</span>'
             f'<span>phase</span><span>{e(r["phase"])}</span>'
             f'<span>progress</span><span>{e(r["progress"]) or "—"}</span>'
@@ -1070,7 +1213,8 @@ def render_job(s, name):
             f'<h2 style="margin-top:10px">controls</h2>'
             f'<pre>scripts/jobctl.sh pause {e(name)}  |  resume {e(name)}  |  stop {e(name)}</pre>')
     body = card(name, info, wide=True)
-    run_dir = ROOT / "runs" / (name[6:] + "-sft" if name.startswith("train-") else name)
+    run_dir = base / "runs" / (name[6:] + "-sft" if name.startswith("train-") else
+                               name[8:] + "-sft" if name.startswith("release-") else name)
     if (run_dir / "metrics.jsonl").exists() or (run_dir / "status.json").exists():
         body += card("Training statistics", training_detail(run_dir), wide=True)
     if (ROOT / f"data/gen/{name}.jsonl").exists() and "accepted" in d:
@@ -1137,7 +1281,7 @@ def render_job(s, name):
         body += card("Status", f"<pre>{e(json.dumps(d, indent=1, default=str)[:4000])}</pre>", wide=True)
     if r["outputs"]:
         body += card("Output files", table(["file", "size", "modified"], [file_rows(r["outputs"])]), wide=True)
-    logf = JOBLOGS / f"{name}.log"
+    logf = base / f"logs/jobs/{name}.log"
     lines = logf.read_text(errors="replace").splitlines()[-2000:] if logf.exists() else []
     noise = re.compile(r"slot (print_timing|update_slots|launch_slot|release)|srv\s+log_server|^\s*$")
     lines = [l for l in lines if not noise.search(l)]
@@ -1236,7 +1380,8 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/evals"):
             body, ctype = render_evals().encode(), "text/html; charset=utf-8"
         elif self.path.startswith("/job/"):
-            body = render_job(s, self.path.split("/job/", 1)[1].strip("/")).encode()
+            parts = self.path.split("/job/", 1)[1].strip("/").split("/")
+            body = (render_job(s, parts[1], machine=parts[0]) if len(parts) == 2 else render_job(s, parts[0])).encode()
             ctype = "text/html; charset=utf-8"
         elif self.path.startswith("/json"):
             body, ctype = json.dumps(s, default=str, indent=1).encode(), "application/json"
@@ -1259,11 +1404,16 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8099)
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--jobs-json", action="store_true", help="print this machine's job list (for another dashboard)")
     a = ap.parse_args()
+    if a.jobs_json:
+        print(json.dumps(jobs(), default=str))
+        return
     if a.once:
         print(json.dumps(collect(), default=str, indent=1)[:6000])
         return
     threading.Thread(target=sampler, daemon=True).start()
+    threading.Thread(target=mirror_loop, daemon=True).start()
     ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
 
 

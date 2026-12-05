@@ -91,7 +91,8 @@ The app's code is in [`app/`](app/).
 
 
 
-SKIP = shutil.ignore_patterns("__pycache__", "*.pyc", ".cache", ".ipynb_checkpoints")
+# scripts/remote: the training laptop's connection settings and helper scripts (private, never published)
+SKIP = shutil.ignore_patterns("__pycache__", "*.pyc", ".cache", ".ipynb_checkpoints", "remote")
 SECRETS = [r"\bhf_[A-Za-z0-9]{30,}", r"\bgh[pousr]_[A-Za-z0-9]{30,}", r"\bsk-[A-Za-z0-9_-]{20,}",
            r"-----BEGIN [A-Z ]*PRIVATE KEY-----", r"\bAKIA[0-9A-Z]{16}\b"]
 

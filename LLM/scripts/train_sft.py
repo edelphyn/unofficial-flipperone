@@ -169,6 +169,71 @@ class TokenBudgetCollator:
         return {"input_ids": ids, "labels": lab, "attention_mask": att}
 
 
+# --- Chunked loss (small GPUs) ----------------------------------------------------------------
+def chunked_lm_loss(model, inputs, labels, num_items_in_batch=None, chunk=None, offload_after=None):
+    """Causal-LM loss without materializing the full [tokens x vocab] logits: the output layer and cross
+    entropy run on `chunk` positions at a time and are recomputed in the backward pass. Same math as
+    transformers' ForCausalLMLoss (shift, fp32 cross entropy, sum / num_items_in_batch or mean); at 16K tokens
+    the full logits alone are 4 GB (LFM2.5) / 8 GB (LFM3) in fp32, more than an 8 GB GPU has (laptop, 2026-12-05).
+    Only for models without logit soft-capping or scaling (the LFMs)."""
+    from torch.utils.checkpoint import checkpoint
+    base = model.get_base_model() if hasattr(model, "get_base_model") else model
+    cfg = base.config.get_text_config()
+    assert not getattr(cfg, "final_logit_softcapping", None), "chunked loss: soft-capped logits not supported"
+    chunk = chunk or max(128, (32 << 20) // cfg.vocab_size)  # ~32M logits per chunk (128 MB in fp32)
+    import contextlib
+    long = offload_after is not None and inputs["input_ids"].size(1) > offload_after
+    # long sequences only: keep the tensors saved for backward in pinned system RAM instead of on the GPU
+    with torch.autograd.graph.save_on_cpu(pin_memory=True) if long else contextlib.nullcontext():
+        h = base.model(**inputs).last_hidden_state
+    shift = torch.nn.functional.pad(labels, (0, 1), value=-100)[..., 1:].to(h.device)
+
+    def part(hc, lc):
+        logits = base.lm_head(hc).float()
+        return torch.nn.functional.cross_entropy(logits.view(-1, logits.size(-1)), lc.reshape(-1),
+                                                 ignore_index=-100, reduction="sum")
+
+    total = sum(checkpoint(part, h[:, i:i + chunk], shift[:, i:i + chunk], use_reentrant=False)
+                for i in range(0, h.size(1), chunk))
+    if num_items_in_batch is None:
+        return total / shift.ne(-100).sum().clamp(min=1)
+    return total / (num_items_in_batch.to(total.device) if torch.is_tensor(num_items_in_batch) else num_items_in_batch)
+
+
+def chunk_feed_forward(model, chunk=4096):
+    """Run each layer's feed-forward block (position-wise, so the math is unchanged) on `chunk` positions at a
+    time, each recomputed in backward: its wide intermediate activations then exist for one chunk at a time
+    instead of the whole sequence. Dropout RNG is replayed by checkpoint, so recomputation is exact."""
+    from torch.utils.checkpoint import checkpoint
+    n = 0
+    for name, mod in model.named_modules():
+        if name.split(".")[-1] in ("feed_forward", "mlp") and ".layers." in name:
+            orig = mod.forward
+
+            def fwd(x, *args, _orig=orig, **kw):
+                if not (torch.is_grad_enabled() and x.dim() == 3 and x.size(1) > chunk):
+                    return _orig(x, *args, **kw)
+                return torch.cat([checkpoint(_orig, x[:, i:i + chunk], *args, use_reentrant=False, **kw)
+                                  for i in range(0, x.size(1), chunk)], dim=1)
+            mod.forward = fwd
+            n += 1
+    return n
+
+
+class ChunkedLossTrainer(Trainer):
+    offload_after = None  # set from --offload-after
+    loss_is_scaled_for_ga = True  # normalized by num_items_in_batch over the accumulated batch, like the model's own loss
+
+    def compute_loss(self, model, inputs, return_outputs=False, num_items_in_batch=None):
+        inputs = dict(inputs)
+        labels = inputs.pop("labels")
+        loss = chunked_lm_loss(self.accelerator.unwrap_model(model), inputs, labels, num_items_in_batch,
+                               offload_after=self.offload_after)
+        if num_items_in_batch is None and model.training:  # a per-batch mean: scale for accumulation ourselves
+            loss = loss / self.current_gradient_accumulation_steps
+        return (loss, {"loss": loss}) if return_outputs else loss
+
+
 # --- Resilience: graceful stop, timed checkpoints, battery guard, status file ----------------
 STOP = {"requested": False, "why": None}
 
@@ -214,6 +279,58 @@ class LoopSampler(TrainerCallback):
 
     def on_step_end(self, args, state, control, **kw):
         self._set(2)  # evaluation and checkpoints see the default
+
+
+class TimeBox(TrainerCallback):
+    """Cap training at --max-hours of training time, counted across stops and resumes
+    (Inkling v0.1: 8 h, user 2026-12-05). After a few steps it measures the real time per step; if the
+    planned run won't fit, it shortens the cosine schedule so the learning rate still decays to zero at
+    the new last step, then ends training there normally (adapter saved, DONE written). The fitted
+    length is kept in timebox.json so a resumed run keeps the same schedule."""
+
+    def __init__(self, out, hours, calib_steps=6):
+        self.f, self.budget, self.calib = out / "timebox.json", hours * 3600, calib_steps
+        self.d = json.loads(self.f.read_text()) if self.f.exists() else {"elapsed_s": 0.0, "fit_steps": None}
+        self.d["budget_h"] = hours
+
+    def _apply(self, sched, steps):
+        import functools
+        for i, fn in enumerate(sched.lr_lambdas):
+            if isinstance(fn, functools.partial) and "num_training_steps" in fn.keywords:
+                sched.lr_lambdas[i] = functools.partial(fn.func, *fn.args, **{**fn.keywords, "num_training_steps": steps})
+
+    def on_train_begin(self, args, state, control, lr_scheduler=None, **kw):
+        self.t, self.step0, self.t_session = time.time(), state.global_step, time.time()
+        if self.d["fit_steps"] and lr_scheduler is not None:
+            self._apply(lr_scheduler, self.d["fit_steps"])
+            print(f"[train] time box: schedule kept at {self.d['fit_steps']} steps "
+                  f"({self.d['elapsed_s'] / 3600:.2f} of {self.budget / 3600:.0f} h used)", flush=True)
+
+    def on_step_end(self, args, state, control, lr_scheduler=None, **kw):
+        now = time.time()
+        self.d["elapsed_s"] += now - self.t
+        self.t = now
+        done_here = state.global_step - self.step0
+        if self.d["fit_steps"] is None and done_here >= self.calib:
+            per_step = (now - self.t_session) / done_here
+            left = state.max_steps - state.global_step
+            if self.d["elapsed_s"] + left * per_step > self.budget:
+                fit = state.global_step + int((self.budget - self.d["elapsed_s"]) / per_step * 0.97)
+                fit = max(state.global_step + 1, min(fit, state.max_steps))
+                self.d["fit_steps"] = fit
+                if lr_scheduler is not None:
+                    self._apply(lr_scheduler, fit)
+                print(f"[train] time box: {per_step:.0f} s/step, {state.max_steps} steps won't fit in "
+                      f"{self.budget / 3600:.0f} h; schedule shortened to {fit} steps", flush=True)
+            else:
+                self.d["fit_steps"] = state.max_steps
+        if (self.d["fit_steps"] and state.global_step >= self.d["fit_steps"]) or self.d["elapsed_s"] >= self.budget:
+            print(f"[train] time box reached at step {state.global_step} "
+                  f"({self.d['elapsed_s'] / 3600:.2f} h): finishing", flush=True)
+            control.should_save = True
+            control.should_training_stop = True
+        self.f.write_text(json.dumps(self.d, indent=1))
+        return control
 
 
 class Resilience(TrainerCallback):
@@ -291,6 +408,14 @@ def main():
                     help="train on a seeded random fraction of the training examples (v0.1: 0.25)")
     ap.add_argument("--epochs", type=float, default=None, help="override CFG epochs (v0.1: 1)")
     ap.add_argument("--eval-n", type=int, default=60, help="held-out examples for eval loss")
+    ap.add_argument("--chunked-loss", action="store_true",
+                    help="compute the loss and feed-forward blocks in chunks (same math, far less GPU memory at long "
+                         "lengths; LFM only)")
+    ap.add_argument("--offload-after", type=int, default=None,
+                    help="with --chunked-loss: sequences longer than this keep backward tensors in system RAM")
+    ap.add_argument("--max-hours", type=float, default=None,
+                    help="time box: at most this many hours of training (counted across resumes); the cosine "
+                         "schedule is shortened to fit, so it still ends at zero")
     ap.add_argument("--evals", type=int, default=4, help="eval (and checkpoint) this many times")
     a = ap.parse_args()
     c = CFG[a.model]
@@ -364,10 +489,14 @@ def main():
     print(f"accumulation {accum} (~{accum * avg_len:.0f} tokens/step), {steps_per_epoch} steps/epoch")
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
         signal.signal(sig, _request_stop)
-    trainer = Trainer(model=model, args=args, train_dataset=train_set, eval_dataset=eval_set,
+    ChunkedLossTrainer.offload_after = a.offload_after
+    if a.chunked_loss:
+        print(f"[train] chunked loss; feed-forward chunked in {chunk_feed_forward(model)} layers", flush=True)
+    trainer = (ChunkedLossTrainer if a.chunked_loss else Trainer)(model=model, args=args, train_dataset=train_set, eval_dataset=eval_set,
                       data_collator=TokenBudgetCollator(tok.pad_token_id),
                       callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)]
-                      + ([LoopSampler(model, a.seed)] if a.model == "dory" else []))
+                      + ([LoopSampler(model, a.seed)] if a.model == "dory" else [])
+                      + ([TimeBox(out, a.max_hours)] if a.max_hours else []))
     resume = None if a.fresh else latest_checkpoint(out)
     if not resume:  # a fresh run starts a fresh curve (the dashboard plots metrics.jsonl)
         (out / "metrics.jsonl").unlink(missing_ok=True)

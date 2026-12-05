@@ -64,7 +64,8 @@ SPEC = {
 ORDER = ["gemma", "lfm25", "lfm3", "dory", "inkling"]
 LATER = ["granite", "e4b", "gemma26"]
 # Per-model training budget: (sample fraction, extra train_sft args). Inkling (50 GB MoE): a short run.
-BUDGET = {"inkling": (0.05, ["--evals", "2", "--eval-n", "30"])}
+# Inkling only (user 2026-12-05): time-boxed to 8 h of training (train_sft --max-hours fits the schedule).
+BUDGET = {"inkling": (0.05, ["--evals", "2", "--eval-n", "30", "--max-hours", "8"])}
 # Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
 # terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
 INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"
