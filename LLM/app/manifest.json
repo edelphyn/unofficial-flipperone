@@ -820,7 +820,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Pacific-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "llama.cpp",
-   "planned": "v0.1",
+   "planned": "later",
    "sampling": {
     "temperature": 0.3,
     "min_p": 0.15,
@@ -842,7 +842,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Atlantic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "llama.cpp",
-   "planned": "v0.1",
+   "planned": "later",
    "sampling": {
     "temperature": 0.3,
     "min_p": 0.15,

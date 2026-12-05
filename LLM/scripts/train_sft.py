@@ -489,6 +489,11 @@ def main():
     print(f"accumulation {accum} (~{accum * avg_len:.0f} tokens/step), {steps_per_epoch} steps/epoch")
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1):
         signal.signal(sig, _request_stop)
+    gpu_gb = torch.cuda.get_device_properties(0).total_memory / 2**30
+    if gpu_gb < 16 and a.model in ("lfm25", "lfm3") and not a.chunked_loss:
+        # small GPU (the 8 GB laptop): same math, chunked so 16K-token examples fit (verified 2026-12-05)
+        a.chunked_loss, a.offload_after = True, a.offload_after or 8192
+        print(f"[train] {gpu_gb:.1f} GB GPU: using --chunked-loss --offload-after {a.offload_after}", flush=True)
     ChunkedLossTrainer.offload_after = a.offload_after
     if a.chunked_loss:
         print(f"[train] chunked loss; feed-forward chunked in {chunk_feed_forward(model)} layers", flush=True)

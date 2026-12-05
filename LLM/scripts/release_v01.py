@@ -164,7 +164,12 @@ def merged_dir(m):
 
 
 def build_bin(name, llama=None):
-    return str(ROOT / (llama or "tools/llama.cpp") / "build-vulkan/bin" / name)
+    """llama.cpp tool from whichever build this machine has (Vulkan here, CPU on the CUDA laptop)."""
+    root = ROOT / (llama or "tools/llama.cpp")
+    for b in ("build-vulkan", "build-cuda", "build-cpu"):
+        if (root / b / "bin" / name).exists():
+            return str(root / b / "bin" / name)
+    return str(root / "build-vulkan/bin" / name)
 
 
 def in_box(cmd):  # llama.cpp binaries are built (and run) inside the llmbuild distrobox
