@@ -23,13 +23,13 @@ rights needed; everything lives in one folder (`~/.delphyn`, or `%LOCALAPPDATA%\
 Linux and macOS:
 
 ```sh
-curl -LsSf https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.sh | sh
 ```
 
 Windows (x64 and ARM64), in PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.ps1 | iex"
 ```
 
 Afterwards:

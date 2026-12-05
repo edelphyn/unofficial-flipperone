@@ -18,7 +18,7 @@ import release_v01 as R  # noqa: E402
 
 APP_VERSION = "0.1.0"
 LLAMA_CPP_BUILD = "b13016"  # official llama.cpp release the app downloads (tested with the v0.1 GGUFs)
-CODE_REPO = "espressocheese/flipper-one-llm"
+APP_BASE = "https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app"  # the code lives on GitHub (user 2026-12-05)
 
 # Card key -> (fine-tune key, role). The GGUF a card key runs on a PC: its own file, or (Mini Pacific /
 # Mini Atlantic, which ship NPU builds only) the same fine-tune's GGUF from another repo.
@@ -82,6 +82,7 @@ def main():
         mt = re.search(r"fine-tune of \[([^\]]+)\]", (ROOT / f"release/cards/{k}.md").read_text())
         if mt:
             base_ids.setdefault(m, mt.group(1))
+    SCHED = R.schedule()
     models = []
     for tier, tier_label in TIERS:
         for ocean, role in OCEANS:
@@ -105,8 +106,8 @@ def main():
                 "id": f"{tier}-{ocean}", "name": title, "tier": tier_label, "role": role, "base": s["name"],
                 "repo": f"{R.OWNER}/{src_repo}", "file_regex": rf"^{re.escape(stem)}-v(\d+(?:\.\d+)*)-{re.escape(q)}\.gguf$",
                 "quant": q, "engine": "dory" if m == "dory" else "llama.cpp",
-                # current release (release_v01.ORDER) or a later one: shown as "coming soon" until uploaded
-                "planned": R.VERSION if m in R.ORDER else "later",
+                # current release (release/schedule.json) or a later one: shown as "coming soon" until uploaded
+                "planned": R.VERSION if m in SCHED else "later",
                 "sampling": SAMPLING[m], "template_kwargs": TEMPLATE_KWARGS.get(m, {}),
                 "model_page": f"https://huggingface.co/{R.OWNER}/{repo_name}",
                 "base_model": base_id.group(1) if base_id else base_ids.get(m, s["name"]),
@@ -122,14 +123,18 @@ def main():
             models.append(entry)
     manifest = {
         "schema": 1, "app_version": APP_VERSION, "release": R.VERSION,
-        "app_files": {f: f"https://huggingface.co/{CODE_REPO}/resolve/main/app/{f}"
+        "app_files": {f: f"{APP_BASE}/{f}"
                       for f in ("delphyn.py", "install.sh", "install.ps1")},
         "engine": {"llama_cpp_build": LLAMA_CPP_BUILD,
                    "releases": "https://github.com/ggml-org/llama.cpp/releases/download/{build}/{asset}",
                    # Dory's architecture is not in a llama.cpp release yet: the app shows those models as
                    # not supported. When a release supports it, set the build here and bump llama_cpp_build;
                    # every installed app picks it up on its next start.
-                   "dory": {"supported_from_build": None}},
+                   "dory": {"supported_from_build": None,
+                            # built from source on Linux/macOS: the commit the Delphyn Dory GGUFs are made with
+                            "source": {"repo": "brianchmielNV/llama.cpp", "sha": dory_sha(),
+                                       "pr": "https://github.com/ggml-org/llama.cpp/pull/30306"},
+                            "loops": {"min": 1, "max": 4, "default": 2}}},
         "context": 8192,
         "system_prompt": system,
         "tools": tools,
@@ -146,6 +151,13 @@ def main():
     print(f"wrote {out}: {len(models)} models, {len(tools)} tools, {len(KB_SOURCES)} datasets")
     for e in models:
         print(f"  {e['name']:24s} {e['repo']:40s} {e['quant']:8s} {e.get('note', '')[:60]}")
+
+
+def dory_sha():
+    """Commit of tools/llama.cpp-dory (release_v01 builds the Dory GGUFs with it)."""
+    import subprocess
+    return subprocess.run(["git", "-C", str(ROOT / "tools/llama.cpp-dory"), "rev-parse", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
 
 
 def embed_ui():

@@ -193,6 +193,29 @@ def on_battery_low(threshold=25):
     return False
 
 
+# Dory is a looped model whose loop count can be set at inference (1-4; NVIDIA's default 2). Loop-aware
+# training (user 2026-12-05): each optimizer step runs a random loop count, weighted toward 2, so the
+# fine-tune works at every setting. Evaluation and the saved config stay at 2 loops.
+DORY_LOOPS = {1: 0.15, 2: 0.5, 3: 0.15, 4: 0.2}
+
+
+class LoopSampler(TrainerCallback):
+    def __init__(self, model, seed):
+        self.cfgs = {id(c): c for c in (model.config, getattr(model.get_base_model(), "config", model.config))}
+        self.seed = seed
+
+    def _set(self, n):
+        for c in self.cfgs.values():
+            c.n_recurrent_loops = n
+
+    def on_step_begin(self, args, state, control, **kw):
+        rng = random.Random(self.seed * 1_000_003 + state.global_step)  # same draw after a resume
+        self._set(rng.choices(list(DORY_LOOPS), weights=list(DORY_LOOPS.values()))[0])
+
+    def on_step_end(self, args, state, control, **kw):
+        self._set(2)  # evaluation and checkpoints see the default
+
+
 class Resilience(TrainerCallback):
     def __init__(self, out, ckpt_minutes, battery_pct):
         self.out, self.every, self.battery_pct = out, ckpt_minutes * 60, battery_pct
@@ -343,7 +366,8 @@ def main():
         signal.signal(sig, _request_stop)
     trainer = Trainer(model=model, args=args, train_dataset=train_set, eval_dataset=eval_set,
                       data_collator=TokenBudgetCollator(tok.pad_token_id),
-                      callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)])
+                      callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)]
+                      + ([LoopSampler(model, a.seed)] if a.model == "dory" else []))
     resume = None if a.fresh else latest_checkpoint(out)
     if not resume:  # a fresh run starts a fresh curve (the dashboard plots metrics.jsonl)
         (out / "metrics.jsonl").unlink(missing_ok=True)

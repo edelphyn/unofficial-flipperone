@@ -76,7 +76,7 @@ size_categories: [{'100K<n<1M' if n >= 100_000 else '10K<n<100K' if n >= 10_000 
 
 {about}
 
-Part of the knowledge base the [Delphyn](https://huggingface.co/espressocheese/flipper-one-llm) models search
+Part of the knowledge base the [Delphyn](https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/tree/LLM/LLM) models search
 with their `knowledge` tool. The Delphyn app downloads it and builds a local full-text index; you can also use it
 on its own.
 

@@ -1,11 +1,11 @@
 #!/bin/sh
 # Delphyn installer for Linux and macOS: sets up everything, then lets you pick models.
-#   curl -LsSf https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.sh | sh
 # Everything goes in ~/.delphyn (or $DELPHYN_HOME); nothing needs admin rights.
 # Afterwards:  delphyn start   (chat)   delphyn stop   delphyn check   delphyn --help
 set -eu
 
-BASE="https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app"
+BASE="https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app"
 D="${DELPHYN_HOME:-$HOME/.delphyn}"
 mkdir -p "$D/bin"
 

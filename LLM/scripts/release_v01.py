@@ -58,11 +58,11 @@ SPEC = {
     "inkling": dict(name="Inkling 2 Mini", raw="inkling-2-mini", lic=APACHE, inkling=True, gguf={"IQ3_XXS": ["inkling"]}),
 }
 # v0.1 (user 2026-12-05): every Nano model plus a short Inkling run. Each fine-tune ships every Delphyn
-# model it serves (gemma: Nano Arctic, Micro Atlantic, Mini Pacific).
+# model it serves (gemma: Nano Arctic, Micro Atlantic, Mini Pacific; dory: Nano and Micro Antarctic).
 # granite, e4b and gemma26 come back in a later release.
-# Dory is deferred too (user 2026-12-05): no llama.cpp release can run it yet, so no point training it.
-ORDER = ["gemma", "lfm25", "lfm3", "inkling"]
-LATER = ["granite", "e4b", "gemma26", "dory"]
+# Dory is back (user 2026-12-05): loop-aware training (train_sft LoopSampler); runs on the Dory llama.cpp build.
+ORDER = ["gemma", "lfm25", "lfm3", "dory", "inkling"]
+LATER = ["granite", "e4b", "gemma26"]
 # Per-model training budget: (sample fraction, extra train_sft args). Inkling (50 GB MoE): a short run.
 BUDGET = {"inkling": (0.05, ["--evals", "2", "--eval-n", "30"])}
 TEACHER = ["tools/llama.cpp/build-vulkan/bin/llama-server", "-m", "models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf",
@@ -82,6 +82,22 @@ def _on_stop(signum, _frame):
     # its stop checkpoint. So note the stop, keep relaying, and exit once the current step's child is done.
     STOPPING["sig"] = signal.Signals(signum).name
     print(f"[release] {STOPPING['sig']}: waiting for the current step to stop cleanly", flush=True)
+
+
+SCHEDULE = ROOT / "release/schedule.json"
+
+
+def schedule():
+    """Models of this release, in order: release/schedule.json {"order": [...]}, else ORDER."""
+    try:
+        order = json.loads(SCHEDULE.read_text())["order"]
+        bad = [m for m in order if m not in SPEC]
+        if bad:
+            log(f"schedule.json: unknown models {bad} ignored")
+        return [m for m in order if m in SPEC]
+    except (OSError, ValueError, KeyError) as e:
+        log(f"schedule.json unreadable ({e}); using the built-in order")
+        return ORDER
 
 
 def sh(cmd, logname=None, env=None, cwd=ROOT):
@@ -424,16 +440,24 @@ the base model's maker.
 # --- main ---------------------------------------------------------------------------------------
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--models", default=",".join(ORDER))
+    ap.add_argument("--models", default="", help="fixed model list (default: release/schedule.json, re-read per model)")
     ap.add_argument("--no-upload", action="store_true")
+    ap.add_argument("--restart-teacher", action="store_true",
+                    help="restart the teacher server when done (only the last per-model job does this)")
     a = ap.parse_args()
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, _on_stop)
     (ROOT / "logs/release").mkdir(parents=True, exist_ok=True)
     log("stopping the teacher server (one heavy GPU job at a time)")
     subprocess.run([str(ROOT / "scripts/jobctl.sh"), "stop", "teacher"], cwd=ROOT)
-    step("all", "mix", lambda: sh([PY, "scripts/build_sft_mix.py", "--models", ",".join(ORDER)], "mix") == 0)
-    for m in a.models.split(","):
+    step("all", "mix", lambda: sh([PY, "scripts/build_sft_mix.py", "--models", ",".join(ORDER + LATER)], "mix") == 0)
+    done = set()
+    while True:  # the schedule is re-read before each model: edits apply without restarting the job
+        todo = [m for m in (a.models.split(",") if a.models else schedule()) if m not in done]
+        if not todo:
+            break
+        m = todo[0]
+        done.add(m)
         log(f"=== {m} ({SPEC[m]['name']})")
         if not (step(m, "train", lambda: do_train(m)) and step(m, "merge", lambda: do_merge(m))
                 and step(m, "gguf", lambda: do_gguf(m))):
@@ -441,8 +465,9 @@ def main():
         if SPEC[m].get("rkllm") and not step(m, "rkllm", lambda: do_rkllm(m)):
             log(f"{m}: continuing without the RKLLM files")
         step(m, "upload", lambda: do_upload(m, not a.no_upload))
-    log("all models processed; restarting the teacher server")
-    subprocess.run([str(ROOT / "scripts/jobctl.sh"), "start", "teacher", "--"] + TEACHER, cwd=ROOT)
+    if a.restart_teacher or not a.models:
+        log("all models processed; restarting the teacher server")
+        subprocess.run([str(ROOT / "scripts/jobctl.sh"), "start", "teacher", "--"] + TEACHER, cwd=ROOT)
     print("done release", flush=True)
 
 

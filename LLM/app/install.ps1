@@ -1,9 +1,9 @@
 # Delphyn installer for Windows (x64 and ARM64): sets up everything, then lets you pick models.
-#   powershell -ExecutionPolicy Bypass -c "irm https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.ps1 | iex"
+#   powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.ps1 | iex"
 # Everything goes in %LOCALAPPDATA%\Delphyn (or $env:DELPHYN_HOME); nothing needs admin rights.
 # Afterwards use the "Delphyn Chat" Start menu entry, or:  %LOCALAPPDATA%\Delphyn\delphyn.cmd start
 $ErrorActionPreference = "Stop"
-$Base = "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app"
+$Base = "https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app"
 $D = if ($env:DELPHYN_HOME) { $env:DELPHYN_HOME } else { Join-Path $env:LOCALAPPDATA "Delphyn" }
 New-Item -ItemType Directory -Force -Path (Join-Path $D "bin") | Out-Null
 $Uv = Join-Path $D "bin\uv.exe"

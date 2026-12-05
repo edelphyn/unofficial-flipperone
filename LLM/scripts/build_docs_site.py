@@ -23,7 +23,7 @@ import build_cards  # noqa: E402
 sys.argv = _argv
 
 SPACE = "espressocheese/flipper-one-assistant-docs"
-CODE = "https://huggingface.co/espressocheese/flipper-one-llm"
+CODE = "https://github.com/Ethereal-Delphyn-Development/unofficial-flipperone/tree/LLM/LLM"
 COLLECTION = "https://huggingface.co/collections/espressocheese/flipper-one-assistant-6b10e0f9d6be6ba9e1f2fcdd"
 PAGES = [  # (file, nav title, page title)
     ("index.html", "Overview", "Flipper One Assistant"),

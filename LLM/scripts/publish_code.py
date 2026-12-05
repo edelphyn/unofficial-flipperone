@@ -32,7 +32,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-REPO = "espressocheese/flipper-one-llm"
+# The code is published on GitHub only (user 2026-12-05): the LLM folder of the LLM branch of
+# Ethereal-Delphyn-Development/unofficial-flipperone, from the local checkout below. The repo's own git
+# config pushes as its own account. The docs website stays a Hugging Face Space.
+GIT_CHECKOUT = Path.home() / "unofficial-flipperone"
+GIT_BRANCH, GIT_DIR = "LLM", "LLM"
 STATE = ROOT / "data/.publish"
 DENY_FILE = Path.home() / ".config/flipper-publish/deny_patterns"
 # (source, destination in the repo); directories are copied recursively without caches.
@@ -57,13 +61,13 @@ rights needed; everything lives in one folder (`~/.delphyn`, or `%LOCALAPPDATA%\
 Linux and macOS:
 
 ```sh
-curl -LsSf https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.sh | sh
 ```
 
 Windows (x64 and ARM64), in PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -c "irm https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -c "irm https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.ps1 | iex"
 ```
 
 Afterwards:
@@ -184,9 +188,9 @@ def main():
         when = time.strftime("%Y-%m-%d %H:%M")
         for name, d, h, stamp in jobs:
             if name == "code":
-                api.upload_folder(repo_id=REPO, folder_path=str(d), delete_patterns=DELETE_PATTERNS,
-                                  commit_message=f"Sync code ({when})")
-                log(f"code: published {n} files to {REPO}")
+                if not push_github(d, when):
+                    continue  # stamp not written: retried next run
+                log(f"code: pushed {n} files to GitHub ({GIT_BRANCH}:{GIT_DIR}/)")
             else:
                 sys.path.insert(0, str(ROOT / "scripts"))
                 import build_docs_site
@@ -194,6 +198,27 @@ def main():
                                   commit_message=f"Rebuild docs site ({when})")
                 log(f"site: republished {build_docs_site.SPACE}")
             stamp.write_text(h)
+
+
+def push_github(staged, when):
+    def git(*args, check=True):
+        return subprocess.run(["git", "-C", str(GIT_CHECKOUT), *args], check=check, capture_output=True, text=True)
+    try:
+        if git("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != GIT_BRANCH:
+            log(f"code: {GIT_CHECKOUT} is not on branch {GIT_BRANCH}; not pushing")
+            return False
+        git("pull", "--ff-only", "origin", GIT_BRANCH)
+        subprocess.run(["rsync", "-a", "--delete", "--exclude", ".git", f"{staged}/", str(GIT_CHECKOUT / GIT_DIR) + "/"],
+                       check=True)
+        git("add", "-A", GIT_DIR)
+        if git("diff", "--cached", "--quiet", check=False).returncode == 0:
+            return True  # nothing changed in the folder
+        git("commit", "-q", "-m", f"LLM: sync code ({when})\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+        git("push", "origin", GIT_BRANCH)
+        return True
+    except subprocess.CalledProcessError as e:
+        log(f"code: GitHub push failed: {(e.stderr or '').strip()[:300]}")
+        return False
 
 
 if __name__ == "__main__":

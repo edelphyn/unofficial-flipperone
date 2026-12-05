@@ -3,15 +3,25 @@
  "app_version": "0.1.0",
  "release": "v0.1",
  "app_files": {
-  "delphyn.py": "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/delphyn.py",
-  "install.sh": "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.sh",
-  "install.ps1": "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/install.ps1"
+  "delphyn.py": "https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/delphyn.py",
+  "install.sh": "https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.sh",
+  "install.ps1": "https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/install.ps1"
  },
  "engine": {
   "llama_cpp_build": "b13016",
   "releases": "https://github.com/ggml-org/llama.cpp/releases/download/{build}/{asset}",
   "dory": {
-   "supported_from_build": null
+   "supported_from_build": null,
+   "source": {
+    "repo": "brianchmielNV/llama.cpp",
+    "sha": "ea9494b800d6cf0ddc09f2b6370c8e87f81113ee",
+    "pr": "https://github.com/ggml-org/llama.cpp/pull/30306"
+   },
+   "loops": {
+    "min": 1,
+    "max": 4,
+    "default": 2
+   }
   }
  },
  "context": 8192,
@@ -876,7 +886,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q3_K_M\\.gguf$",
    "quant": "Q3_K_M",
    "engine": "dory",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.6,
     "top_p": 0.95
@@ -964,7 +974,7 @@
    "file_regex": "^Delphyn\\-Micro\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "dory",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.6,
     "top_p": 0.95

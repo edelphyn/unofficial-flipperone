@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 APP_VERSION = "0.1.0"
-MANIFEST_URL = "https://huggingface.co/espressocheese/flipper-one-llm/resolve/main/app/manifest.json"
+MANIFEST_URL = "https://raw.githubusercontent.com/Ethereal-Delphyn-Development/unofficial-flipperone/LLM/LLM/app/manifest.json"
 IS_WIN, IS_MAC = sys.platform == "win32", sys.platform == "darwin"
 MACHINE = platform.machine().lower()
 ARCH = "arm64" if MACHINE in ("arm64", "aarch64") else "x64" if MACHINE in ("x86_64", "amd64") else MACHINE
@@ -332,8 +332,11 @@ def install_engine(variant=None, force=False):
     sys.exit("Couldn't install a working llama.cpp engine for this computer.")
 
 
-# Dory-based models need an architecture no llama.cpp release supports yet. They stay unavailable
-# until the release manifest names a llama.cpp build that does (every app picks that up on start).
+# Dory-based models need an architecture no llama.cpp release supports yet (ggml-org/llama.cpp#30306).
+# On Linux and macOS the app builds that change from source, pinned to the exact commit the Delphyn
+# GGUFs were made with (once, ~10-20 min). On Windows they are unavailable until a llama.cpp release
+# supports Dory: then the manifest names that build (engine.dory.supported_from_build) and every app
+# switches to the release engine on its next start.
 DORY_NYI = "unavailable for inference"
 
 
@@ -343,7 +346,121 @@ def dory_supported():
 
 
 def usable(entry):
-    return entry["engine"] != "dory" or dory_supported()
+    return entry["engine"] != "dory" or dory_supported() or not IS_WIN
+
+
+def dory_loops(n=None):
+    lp = manifest()["engine"].get("dory", {}).get("loops", {"min": 1, "max": 4, "default": 2})
+    n = n or state().get("dory_loops") or lp["default"]
+    return max(lp["min"], min(lp["max"], int(n)))
+
+
+def dory_engine(build=True):
+    """Engine record for Dory models (building it if needed and allowed), or None."""
+    if dory_supported():
+        return install_engine()
+    if IS_WIN:
+        return None
+    src = manifest()["engine"]["dory"]["source"]
+    rec = state()["engine"].get("dory")
+    if rec and rec.get("sha") == src["sha"] and Path(rec["server"]).exists():
+        return rec
+    return build_dory_engine(src) if build else None
+
+
+def build_tools():
+    """(cmake command or None, have a C/C++ compiler). cmake comes from PyPI via uv if the system has none."""
+    compiler = any(shutil.which(c) for c in ("c++", "g++", "clang++"))
+    if shutil.which("cmake"):
+        return [shutil.which("cmake")], compiler
+    uv = os.environ.get("UV") or shutil.which("uv") or str(HOME / "bin" / "uv")
+    if Path(uv).exists():
+        return [uv, "tool", "run", "--quiet", "--from", "cmake", "cmake"], compiler
+    return None, compiler
+
+
+def offer_compiler():
+    if IS_MAC:
+        say("Building the Dory engine needs Apple's command line tools (the compiler); a system dialog installs them.")
+        if yes("Open that installer now?"):
+            subprocess.run(["xcode-select", "--install"])
+            say("When it has finished, run `delphyn start` again.")
+        return False
+    for pm, cmd in (("apt-get", "sudo apt-get install -y build-essential"), ("dnf", "sudo dnf install -y gcc-c++ make"),
+                    ("pacman", "sudo pacman -S --needed --noconfirm base-devel"),
+                    ("zypper", "sudo zypper install -y gcc-c++ make")):
+        if shutil.which(pm):
+            say(f"Building the Dory engine needs a C/C++ compiler. This installs one: {cmd}")
+            if yes("Install it now (asks for your password)?"):
+                return subprocess.run(cmd, shell=True).returncode == 0
+            return False
+    say("Building the Dory engine needs a C/C++ compiler (gcc or clang): install one, then run `delphyn start`.")
+    return False
+
+
+def dory_gpu_flags():
+    """GPU backends the build can use here, best first; the CPU build is always the last option."""
+    out = []
+    if os.environ.get("DELPHYN_ENGINE", "").lower() == "cpu":
+        return [("cpu", ["-DGGML_METAL=OFF"] if IS_MAC else [])]
+    if IS_MAC:
+        return [("metal", ["-DGGML_METAL=ON", "-DGGML_METAL_EMBED_LIBRARY=ON"])]
+    if shutil.which("nvcc") and has_nvidia():
+        out.append(("cuda", ["-DGGML_CUDA=ON"]))
+    if shutil.which("glslc") and any(Path(p).exists() for p in ("/usr/include/vulkan/vulkan.h",
+                                                               "/usr/local/include/vulkan/vulkan.h")):
+        out.append(("vulkan", ["-DGGML_VULKAN=ON"]))
+    return out + [("cpu", [])]
+
+
+def build_dory_engine(src):
+    say("\nDory-based models run on a llama.cpp change that isn't released yet, so it is built on this computer "
+        "(once; about 10-20 minutes).")
+    cmake, compiler = build_tools()
+    if not compiler and not offer_compiler():
+        return None
+    cmake, compiler = build_tools()
+    if not cmake or not compiler:
+        say("Couldn't find the build tools; Dory models stay unavailable for now.")
+        return None
+    root = ENGINE / f"dory-{src['sha'][:10]}"
+    tree = root / "src"
+    if not (tree / "CMakeLists.txt").exists():
+        arc = download(f"https://codeload.github.com/{src['repo']}/zip/{src['sha']}",
+                       ENGINE / "downloads" / f"dory-{src['sha'][:10]}.zip", "llama.cpp (Dory) source")
+        tmp = root / "unpack"
+        shutil.rmtree(tmp, ignore_errors=True)
+        extract(arc, tmp)
+        arc.unlink()
+        shutil.rmtree(tree, ignore_errors=True)
+        next(tmp.iterdir()).rename(tree)
+        shutil.rmtree(tmp, ignore_errors=True)
+    base = ["-DCMAKE_BUILD_TYPE=Release", "-DLLAMA_BUILD_SERVER=ON", "-DLLAMA_BUILD_TESTS=OFF",
+            "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_APP=OFF", "-DLLAMA_BUILD_UI=OFF",
+            "-DLLAMA_USE_PREBUILT_UI=OFF", "-DLLAMA_OPENSSL=OFF", "-DLLAMA_CURL=OFF"]
+    LOGS.mkdir(parents=True, exist_ok=True)
+    jobs = str(max(1, (os.cpu_count() or 2) - 1))
+    for variant, flags in dory_gpu_flags():
+        build = root / f"build-{variant}"
+        log = LOGS / f"dory-build-{variant}.log"
+        say(f"  building ({variant}; log: {log})...")
+        with open(log, "w") as lf:
+            ok = (subprocess.run(cmake + ["-S", str(tree), "-B", str(build)] + base + flags,
+                                 stdout=lf, stderr=lf).returncode == 0
+                  and subprocess.run(cmake + ["--build", str(build), "--config", "Release", "-j", jobs,
+                                              "--target", "llama-server"], stdout=lf, stderr=lf).returncode == 0)
+        server = find_server(build) if ok else None
+        if server and engine_works(server):
+            rec = {"build": f"dory-{src['sha'][:10]}", "sha": src["sha"], "variant": variant,
+                   "server": str(server), "gpu": variant != "cpu"}
+            st = state()
+            st["engine"]["dory"] = rec
+            save_state(st)
+            say(f"  Dory engine ready ({variant}).")
+            return rec
+        say(f"  the {variant} build didn't work" + ("; trying the next option" if variant != "cpu" else ""))
+    say("Couldn't build the Dory engine; Dory models stay unavailable for now.")
+    return None
 
 
 # ── models ────────────────────────────────────────────────────────────────────────────────────
@@ -387,8 +504,11 @@ def installed_model(st, entry):
     return None
 
 
-def engine_for(entry):
-    return install_engine() if usable(entry) else None
+def engine_for(entry, build=False):
+    """The engine a model runs on (installing the release engine if needed). Dory: built only if build=True."""
+    if not usable(entry):
+        return None
+    return dory_engine(build) if entry["engine"] == "dory" else install_engine()
 
 
 def model_status(entry, st=None):
@@ -542,6 +662,9 @@ def install_models(entries, replace_old=None):
             continue
         if not usable(e):
             say(f"{e['name']}: {DORY_NYI}")
+            continue
+        if e["engine"] == "dory" and not engine_for(e, build=True):
+            say(f"{e['name']}: skipped (the Dory engine couldn't be built here)")
             continue
         old = loc["path"] if loc else None
         download_model(e, rem)
@@ -837,7 +960,7 @@ def free_port(preferred=0):
 class Engine:
     def __init__(self):
         self.proc, self.entry, self.port, self.lock = None, None, None, threading.Lock()
-        self.status = "idle"
+        self.status, self.loops = "idle", None
 
     def stop(self):
         if self.proc and self.proc.poll() is None:
@@ -848,9 +971,11 @@ class Engine:
                 self.proc.kill()
         self.proc = None
 
-    def load(self, entry):
+    def load(self, entry, loops=None):
         with self.lock:
-            if self.entry and self.entry["id"] == entry["id"] and self.proc and self.proc.poll() is None:
+            loops = dory_loops(loops) if entry["engine"] == "dory" else None
+            if self.entry and self.entry["id"] == entry["id"] and self.loops == loops \
+                    and self.proc and self.proc.poll() is None:
                 return
             self.stop()
             rec = installed_model(state(), entry)
@@ -866,6 +991,9 @@ class Engine:
                 cmd = [eng["server"], "-m", rec["path"], "--jinja", "-c", ctx, "--port", str(self.port),
                        "--host", "127.0.0.1", "-np", "1", "--no-webui",
                        "-ngl", "99" if eng.get("gpu") and attempt == "gpu" else "0"]
+                if loops:  # Dory: loop count (1-4) and NVIDIA's settings for its llama.cpp support
+                    cmd += ["--override-kv", f"dory.num_loops=int:{loops},dory.recurrent_kv_cache_mode=str:per_loop",
+                            "--flash-attn", "off", "--no-context-shift"]
                 LOGS.mkdir(parents=True, exist_ok=True)
                 log = open(LOGS / "engine.log", "w")
                 flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WIN else {"start_new_session": True}
@@ -874,7 +1002,11 @@ class Engine:
                 while time.time() < deadline and self.proc.poll() is None:
                     try:
                         if json.loads(http_get(f"http://127.0.0.1:{self.port}/health", 5)).get("status") == "ok":
-                            self.entry, self.status = entry, "ready"
+                            self.entry, self.status, self.loops = entry, "ready", loops
+                            if loops:
+                                st = state()
+                                st["dory_loops"] = loops
+                                save_state(st)
                             return
                     except Exception:  # noqa: BLE001
                         time.sleep(1)
@@ -973,7 +1105,7 @@ class App:
             if rec:
                 out.append({"id": e["id"], "name": e["name"], "tier": e["tier"], "role": e["role"], "base": e["base"],
                             "version": rec["version"], "engine": e["engine"],
-                            "available": bool(engine_for(e))})
+                            "available": bool(engine_for(e)), "dory": e["engine"] == "dory"})
         return out
 
     def status(self):
@@ -981,6 +1113,8 @@ class App:
         return {"app": APP_VERSION, "release": manifest().get("release"), "models": self.models(),
                 "loaded": self.engine.entry["id"] if self.engine.entry else None, "engine": self.engine.status,
                 "knowledge": {"passages": sum(idx.get("counts", {}).values()), "sources": idx.get("counts", {})},
+                "loops": self.engine.loops, "dory_loops": dory_loops(),
+                "loop_range": manifest()["engine"].get("dory", {}).get("loops", {"min": 1, "max": 4}),
                 "warnings": self.warnings}
 
     def shutdown(self):
@@ -1023,7 +1157,7 @@ def make_handler(app):
                 if not entry:
                     return self._send(400, {"error": "unknown model"})
                 try:
-                    app.engine.load(entry)
+                    app.engine.load(entry, req.get("loops"))
                     return self._send(200, {"ok": True})
                 except Exception as e:  # noqa: BLE001
                     return self._send(500, {"error": str(e)})
@@ -1197,6 +1331,9 @@ def ensure_ready(interactive=True):
         have = [e for e in manifest()["models"] if installed_model(state(), e)]
         if not have:
             sys.exit("No model installed; nothing to start.")
+    for e in have:
+        if e["engine"] == "dory" and usable(e):
+            engine_for(e, build=True)  # first start, or the pinned Dory engine changed
     for e in have:  # files deleted by hand get re-downloaded
         rec = installed_model(state(), e)
         if not rec:
@@ -1250,7 +1387,7 @@ def cmd_start(a):
     def loader():
         try:
             say(f"Loading {entry['name']}...")
-            app.engine.load(entry)
+            app.engine.load(entry, a.loops)
             st = state()
             st["last_model"] = entry["id"]
             save_state(st)
@@ -1374,8 +1511,11 @@ def main():
     p.add_argument("--model", default=None)
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-window", action="store_true")
+    p.add_argument("--loops", type=int, default=None)
     p = sub.add_parser("start", help="make sure everything is installed, start, open the chat window")
     p.add_argument("--model", default=None, help="model id, e.g. nano-pacific")
+    p.add_argument("--loops", type=int, default=None, help="Dory models: loops per token, 1-4 (default 2; "
+                   "more loops = better answers, slower)")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--no-window", action="store_true", help="don't open a window (use the URL)")
     for name, h in (("stop", "stop a running Delphyn"), ("check", "look for updates (changes nothing)"),
@@ -1403,7 +1543,7 @@ UI_HTML = r"""<!doctype html>
 --accent:#ff9a3c;--accent-ink:#1b1206;--user:#33261a;--tool:#23272e;--warn:#3a3010;--warn-line:#8a6d12;--err:#3d1d1d;--code:#23272e}}
 *{box-sizing:border-box}html,body{height:100%;margin:0}
 body{font:15px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex}
-aside{width:270px;flex:none;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;padding:14px;gap:12px}
+aside{width:270px;flex:none;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;padding:14px;gap:12px;overflow-y:auto}
 main{flex:1;display:flex;flex-direction:column;min-width:0}
 h1{font-size:17px;margin:0;display:flex;align-items:center;gap:8px}h1 span{color:var(--accent)}
 label{font-size:12px;color:var(--muted);display:block;margin-bottom:4px;text-transform:uppercase;letter-spacing:.04em}
@@ -1445,10 +1585,13 @@ textarea{flex:1;resize:none;min-height:44px;max-height:220px;padding:10px 12px;b
 <aside>
   <h1><span>◆</span> Delphyn</h1>
   <div><label for="model">Model</label><select id="model"></select>
-    <div id="mstate" class="muted" style="margin-top:4px"></div></div>
+    <div id="mstate" class="muted" style="margin-top:4px"></div>
+    <div id="loopbox" style="display:none;margin-top:8px"><label for="loops">Loops (Dory)</label>
+      <select id="loops" title="How many times Dory runs its shared block per token: more loops give better answers but are slower. 2 is the default."></select>
+      <div class="muted" style="margin-top:3px">1 fastest · 2 default · 4 most accurate</div></div></div>
   <button id="newchat">New chat</button>
-  <div class="grow" style="display:flex;flex-direction:column;min-height:0"><label>Chats</label><div id="chats"></div></div>
-  <div class="kb"><label>Knowledge base</label><div id="kb" class="muted"></div></div>
+  <div class="grow" style="display:flex;flex-direction:column;min-height:110px"><label>Chats</label><div id="chats" style="flex:1"></div></div>
+  <details class="kb"><summary class="muted" id="kbsum">Knowledge base</summary><div id="kb" class="muted" style="margin-top:4px"></div></details>
   <details><summary class="muted">Settings</summary>
     <div style="margin-top:8px"><label for="temp">Temperature (blank: model default)</label>
     <input id="temp" type="number" min="0" max="2" step="0.1" placeholder="default"></div>
@@ -1553,24 +1696,32 @@ async function refresh(){
     }
   }
   if (keep) sel.value = keep;
+  const cur_m = status.models.find(m => m.id === sel.value), lb = $("loops");
+  $("loopbox").style.display = cur_m && cur_m.dory ? "" : "none";
+  if (!lb.options.length) for (let i = status.loop_range.min; i <= status.loop_range.max; i++) {
+    const o = document.createElement("option"); o.value = i; o.textContent = i + (i === 2 ? " (default)" : ""); lb.appendChild(o); }
+  if (document.activeElement !== lb) lb.value = status.loops || status.dory_loops;
   const sm = status.models.find(m => m.id === sel.value);
   $("mstate").textContent = (sm ? `${sm.base} · ${sm.version} · ` : "") + (status.engine === "ready" && status.loaded === sel.value ? "Ready" :
     status.engine.startsWith("loading") ? status.engine[0].toUpperCase() + status.engine.slice(1) + "…" :
     status.engine === "error" ? "Couldn't load this model (see the terminal)" : "Not loaded");
   const k = status.knowledge;
-  $("kb").innerHTML = k.passages ? `${k.passages.toLocaleString()} passages<br>` + Object.entries(k.sources).filter(([s, n]) => n > 0).map(([s, n]) => `${esc(s)}: ${n.toLocaleString()}`).join("<br>") : "Not built";
+  $("kbsum").textContent = k.passages ? `Knowledge base: ${k.passages.toLocaleString()} passages` : "Knowledge base: not built";
+  $("kb").innerHTML = Object.entries(k.sources).filter(([s, n]) => n > 0).map(([s, n]) => `${esc(s)}: ${n.toLocaleString()}`).join("<br>");
   $("ver").textContent = `App ${status.app} · models ${status.release}`;
   if (status.warnings.length) { $("banner").style.display = "block"; $("banner").innerHTML = status.warnings.map(esc).join("<br>"); }
   $("send").disabled = busy || status.engine !== "ready";
 }
 
-$("model").onchange = async () => {
+async function loadModel(){
   const id = $("model").value; $("mstate").textContent = "Loading…"; $("send").disabled = true;
-  const r = await api("/api/load", {model: id}); const j = await r.json();
+  const r = await api("/api/load", {model: id, loops: parseInt($("loops").value) || null}); const j = await r.json();
   if (!r.ok) addMsg("err").textContent = j.error;
   if (cur && !cur.messages.length) cur.model = id;
   refresh();
-};
+}
+$("model").onchange = loadModel;
+$("loops").onchange = () => { if (!busy) loadModel(); };
 $("newchat").onclick = () => !busy && newChat();
 $("quit").onclick = async () => { if (confirm("Stop Delphyn and its engine?")) { await api("/api/quit"); document.body.innerHTML = '<p style="margin:20vh auto;text-align:center;color:gray">Delphyn stopped. You can close this window.</p>'; } };
 $("stop").onclick = () => api("/api/stop");
