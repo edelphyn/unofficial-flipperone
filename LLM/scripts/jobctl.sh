@@ -32,6 +32,8 @@ start)
     echo "$(unit "$name") is already running"; exit 1
   fi
   systemctl --user reset-failed "$(unit "$name")" 2>/dev/null || true
+  # KDE PowerDevil also needs its own inhibitor; machines without KDE (headless servers) skip it
+  KDE_INHIBIT=""; command -v kde-inhibit >/dev/null 2>&1 && KDE_INHIBIT="kde-inhibit --power --screenSaver"
   systemd-run --user --unit="$(unit "$name")" --collect \
     --working-directory="$ROOT" \
     -p Restart=on-failure -p RestartSec=90 -p StartLimitIntervalSec=0 \
@@ -40,7 +42,7 @@ start)
     -E PYTHONUNBUFFERED=1 \
     systemd-inhibit --what=sleep:idle:handle-lid-switch --mode=block \
       --who="flipper-$name" --why="Flipper One LLM job: $name" \
-    kde-inhibit --power --screenSaver \
+    $KDE_INHIBIT \
     "$@"
   sleep 2
   echo "started $(unit "$name"); log: $LOGS/$name.log"

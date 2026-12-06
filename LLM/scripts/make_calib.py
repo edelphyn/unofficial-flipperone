@@ -33,8 +33,19 @@ SHARE = {"gen": 0.30, "cmdbench": 0.12, "se": 0.18, "security": 0.12, "reference
 
 
 def jl(p):
+    """Records of a JSONL file. Raw control characters are accepted; unreadable lines are skipped and counted
+    (a few data/se lines were cut by the 2026-12-05 term scrub)."""
+    out, bad = [], 0
     with open(p) as f:
-        return [json.loads(l) for l in f if l.strip()]
+        for l in f:
+            if l.strip():
+                try:
+                    out.append(json.loads(l, strict=False))
+                except ValueError:
+                    bad += 1
+    if bad:
+        print(f"skipped {bad} unreadable lines in {p}", flush=True)
+    return out
 
 
 def items(rng):

@@ -172,8 +172,13 @@ def build_bin(name, llama=None):
     return str(root / "build-vulkan/bin" / name)
 
 
-def in_box(cmd):  # llama.cpp binaries are built (and run) inside the llmbuild distrobox
-    return ["distrobox", "enter", "llmbuild", "--"] + [str(c) for c in cmd]
+def in_box(cmd):
+    """llama.cpp binaries are built (and run) inside the llmbuild distrobox on the immutable systems
+    (SteamOS, Fedora Atomic); machines with a normal toolchain (Ubuntu on the Spark) run them directly."""
+    if shutil.which("distrobox") and subprocess.run(["distrobox", "list"], capture_output=True,
+                                                     text=True).stdout.count(" llmbuild "):
+        return ["distrobox", "enter", "llmbuild", "--"] + [str(c) for c in cmd]
+    return [str(c) for c in cmd]
 
 
 # --- steps ---------------------------------------------------------------------------------------
@@ -336,15 +341,47 @@ def files_section(key, m):
 
 
 # --- upload -------------------------------------------------------------------------------------
+def _strip_upstream_vocab(f, d, base):
+    """Copy f to the scan folder d. For tokenizer vocabularies that are IDENTICAL to the original model's,
+    the vocabulary entries are left out of the copy: they are the base model's word pieces (which can include
+    blocked terms), not text we wrote (user 2026-12-05). Everything else in the file is still scanned."""
+    if f.name in ("vocab.json", "merges.txt") and (base / f.name).exists() and \
+            (base / f.name).read_bytes() == f.read_bytes():
+        return  # unchanged upstream vocabulary file
+    if f.name == "tokenizer.json" and (base / "tokenizer.json").exists():
+        try:
+            ours, orig = json.loads(f.read_text()), json.loads((base / "tokenizer.json").read_text())
+            same = (ours.get("model", {}).get("vocab") == orig.get("model", {}).get("vocab") and
+                    ours.get("model", {}).get("merges") == orig.get("model", {}).get("merges") and
+                    [a["content"] for a in ours.get("added_tokens", [])] == [a["content"] for a in orig.get("added_tokens", [])])
+        except (ValueError, OSError):
+            same = False
+        if same:
+            ours["model"].pop("vocab", None)
+            ours["model"].pop("merges", None)
+            ours.pop("added_tokens", None)
+            d.write_text(json.dumps(ours, indent=1))
+            return
+    shutil.copy2(f, d)
+
+
 def scan_ok(stage):
     import publish_code
     txt = stage.parent / (stage.name + "-text")
     shutil.rmtree(txt, ignore_errors=True)
+    m = stage.parent.parent.name  # runs/release/<model>/stage/<repo>
+    import train_sft  # base model folders (CFG[m]["base"])
+    base = Path(train_sft.CFG[m]["base"]) if m in train_sft.CFG else None
+    if m == "inkling":
+        base = ROOT / "models/inkling-2-mini"  # the original checkpoint (CFG points at the bf16 staging copy)
     for f in stage.rglob("*"):
         if f.is_file() and f.suffix in (".md", ".json", ".jinja", ".txt", ".py", ".yaml") and f.stat().st_size < 50e6:
             d = txt / f.relative_to(stage)
             d.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(f, d)
+            if base is not None and base.exists():
+                _strip_upstream_vocab(f, d, base)
+            else:
+                shutil.copy2(f, d)
     hits = publish_code.scan(txt)
     shutil.rmtree(txt, ignore_errors=True)
     for h in hits:
@@ -401,7 +438,7 @@ def do_upload(m, upload=True):
         if upload:
             repo = f"{OWNER}/{build_cards.REPOS[k]}"
             log(f"uploading {repo}")
-            api.upload_large_folder(repo_id=repo, repo_type="model", folder_path=str(stage))
+            api.upload_folder(repo_id=repo, repo_type="model", folder_path=str(stage), commit_message=f"Delphyn {VERSION}")
     # raw full-weight repo
     raw = STATE / m / "stage" / "raw"
     shutil.rmtree(raw, ignore_errors=True)
@@ -421,7 +458,7 @@ def do_upload(m, upload=True):
             log(f"  {repo} still redirects to {api.repo_info(repo).id}; raw upload skipped")
             return False
         log(f"uploading {repo}")
-        api.upload_large_folder(repo_id=repo, repo_type="model", folder_path=str(raw))
+        api.upload_folder(repo_id=repo, repo_type="model", folder_path=str(raw), commit_message=f"Delphyn {VERSION} (full weights)")
     return ok
 
 

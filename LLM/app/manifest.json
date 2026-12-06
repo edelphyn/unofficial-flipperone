@@ -886,7 +886,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q3_K_M\\.gguf$",
    "quant": "Q3_K_M",
    "engine": "dory",
-   "planned": "v0.1",
+   "planned": "later",
    "sampling": {
     "temperature": 0.6,
     "top_p": 0.95
@@ -974,7 +974,7 @@
    "file_regex": "^Delphyn\\-Micro\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "dory",
-   "planned": "v0.1",
+   "planned": "later",
    "sampling": {
     "temperature": 0.6,
     "top_p": 0.95
