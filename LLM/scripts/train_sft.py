@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LoRA SFT for the Flipper One models (Gemma 4 E2B/E4B/26B A4B, LFM3, LFM2.5, Granite 4.1, Dory 1.0 4B, Inkling 2 Mini) on the Z13 (ROCm).
+"""LoRA SFT for the Flipper One models (Gemma 4 E2B/E4B/26B A4B, LFM3, LFM2.5, Granite 4.2 8B, Dory 1.0 4B, Inkling 2 Mini) on the Z13 (ROCm).
 
 Input: data/sft/<model>.jsonl, one conversation per line:
   {"messages": [...OpenAI format...], "tools": [...] | null, "reasoning": [...] | null, "source": ".."}
@@ -52,10 +52,11 @@ CFG = {
         base=ROOT / "models/gemma-4-E4B-it", loader=AutoModelForCausalLM,
         targets=r"model\.language_model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
         r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
-    "granite": dict(  # 8 GB NPU option A; trained as Granite, folded to Llama for RKLLM afterwards
-        base=ROOT / "models/granite-4.1-3b", loader=AutoModelForCausalLM,
+    "granite": dict(  # 8 GB NPU option: Granite 4.2 8B (user 2026-12-05, was 4.1 3B); trained as Granite, folded to Llama for RKLLM
+        base=ROOT / "models/granite-4.2-8b", loader=AutoModelForCausalLM,
         targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(gate|up|down)_proj)",
-        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2),
+        r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2,
+        template_kwargs={"enable_thinking": False}),  # 4.2 is a reasoning model; trained with thinking off
     "lfm25": dict(  # 4 GB NPU default option (Lfm2 architecture, native in RKLLM)
         base=ROOT / "models/lfm2.5-1.2b", loader=AutoModelForCausalLM,
         targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|out)_proj|conv\.(in|out)_proj|feed_forward\.w[123])",
@@ -66,6 +67,13 @@ CFG = {
         base=ROOT / "models/dory-1.0-4b", loader=AutoModelForCausalLM,
         targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o|gate)_proj|mlp\.(gate|up|down)_proj)",
         r=32, alpha=64, lr=1e-4, max_len=16384, batch_tokens=16384, epochs=2,
+        template_kwargs={"enable_thinking": False}),
+    "ultra": dict(  # Delphyn Ultra (Tiiny, 80 GB): Laguna S 2.1, 118B MoE. Trained on the Mac with MLX by
+        # train_ultra.py (hard 2-hour cap); this entry gives the mix its tokenizer and template. LoRA on
+        # attention, the dense first-layer MLP and the shared experts; routed experts and router frozen.
+        base=ROOT / "models/laguna-s-2.1", loader=AutoModelForCausalLM,
+        targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(shared_experts\.)?(gate|up|down)_proj)",
+        r=16, alpha=32, lr=5e-5, max_len=16384, batch_tokens=16384, epochs=1,
         template_kwargs={"enable_thinking": False}),
     "gemma26": dict(  # Delphyn Mini Arctic (16 GB escalation, CPU GGUF ~3-bit). MoE: attention + the
         # shared dense MLP get LoRA; the 128 routed experts and the router stay frozen.

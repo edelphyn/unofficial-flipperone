@@ -1,6 +1,6 @@
 # Training the Flipper One assistant on a different base model
 
-The released models are Gemma 4 E2B/E4B, LFM3, LFM2.5, Granite 4.1, Dory and Inkling 2 Mini. You
+The released models are Gemma 4 E2B/E4B, LFM3, LFM2.5, Granite 4.2 8B, Dory and Inkling 2 Mini. You
 are welcome to fine-tune any other model (Qwen, Llama, Mistral, Phi, ...) with this code on your
 own hardware. This guide walks through it.
 

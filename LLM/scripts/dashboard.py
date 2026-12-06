@@ -311,8 +311,43 @@ def finished_jobs(active):
     return out
 
 
+def mac_jobs():
+    """jobs() on macOS: launchd agents made by jobctl_mac.sh (~/Library/LaunchAgents/flipper-*.plist)."""
+    rows = []
+    dom = f"gui/{os.getuid()}"
+    for pl in sorted(Path.home().glob("Library/LaunchAgents/flipper-*.plist")):
+        name = pl.stem.removeprefix("flipper-")
+        info = dict(re.findall(r"^\t([a-z ]+) = (.*)$", sh("launchctl", "print", f"{dom}/flipper-{name}"), re.M))
+        state = {"running": "active"}.get(info.get("state", ""), "inactive")
+        logf = JOBLOGS / f"{name}.log"
+        log = logf.read_text(errors="replace")[-400_000:] if logf.exists() else ""
+        cmdf, startf = JOBLOGS / f"{name}.cmd", JOBLOGS / f"{name}.started"
+        cmd = cmdf.read_text().strip() if cmdf.exists() else ""
+        since = startf.read_text().strip() if startf.exists() else ""
+        pid = info.get("pid", "")
+        mem = None
+        if pid.isdigit():  # resident memory of the job's whole process tree
+            tree, todo = {pid}, [pid]
+            while todo:
+                kids = sh("pgrep", "-P", todo.pop()).split()
+                todo += [k for k in kids if k not in tree]
+                tree |= set(kids)
+            mem = sum(int(x) for x in sh("ps", "-o", "rss=", "-p", ",".join(tree)).split() if x.isdigit()) / 2**20
+        phase, prog, detail = job_progress(name, log)
+        t0 = startf.stat().st_mtime if startf.exists() else None
+        desc = JOB_INFO.get(name, ("", []))
+        rows.append({"job": name, "state": state, "sub": info.get("state", ""), "paused": False,
+                     "since": since[4:20], "restarts": info.get("runs"), "wake_lock": state == "active",
+                     "runtime_h": (time.time() - t0) / 3600 if t0 and state == "active" else None,
+                     "mem_gb": mem, "cpu_pct": None, "procs": 0, "phase": phase, "progress": prog,
+                     "detail": detail, "command": cmd, "description": desc[0], "outputs": desc[1], "deps": []})
+    return rows
+
+
 @safe
 def jobs():
+    if sys.platform == "darwin":
+        return mac_jobs()
     rows = []
     units = sh("systemctl", "--user", "list-units", "--all", "--plain", "--no-legend", "flipper-*")
     locks = sh("systemd-inhibit", "--list", "--no-legend")

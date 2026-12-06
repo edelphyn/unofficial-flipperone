@@ -904,7 +904,7 @@
    "name": "Delphyn Micro Pacific",
    "tier": "Micro (8 GB RAM)",
    "role": "default",
-   "base": "Granite 4.1 3B",
+   "base": "Granite 4.2 8B",
    "repo": "espressocheese/delphyn-micro-pacific",
    "file_regex": "^Delphyn\\-Micro\\-Pacific-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
@@ -914,9 +914,11 @@
     "temperature": 0.2,
     "top_p": 0.95
    },
-   "template_kwargs": {},
+   "template_kwargs": {
+    "enable_thinking": false
+   },
    "model_page": "https://huggingface.co/espressocheese/delphyn-micro-pacific",
-   "base_model": "ibm-granite/granite-4.1-3b",
+   "base_model": "ibm-granite/granite-4.2-8b",
    "about": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
    "license": "CC BY-NC 4.0 (non-commercial)"
   },
@@ -1082,6 +1084,30 @@
     "spec_type": "draft-dspark",
     "enabled": false
    }
+  },
+  {
+   "id": "ultra",
+   "name": "Delphyn Ultra",
+   "tier": "Ultra (80 GB RAM)",
+   "role": "escalation",
+   "base": "Laguna S 2.1",
+   "repo": "espressocheese/delphyn-ultra",
+   "file_regex": "^Delphyn-Ultra-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+\\.gguf$",
+   "quant": "4-bit",
+   "engine": "llama.cpp",
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 1.0,
+    "top_k": 20,
+    "top_p": 1.0
+   },
+   "template_kwargs": {
+    "enable_thinking": false
+   },
+   "model_page": "https://huggingface.co/espressocheese/delphyn-ultra",
+   "base_model": "poolside/Laguna-S-2.1",
+   "about": "The biggest Delphyn model (118B mixture of experts, about 8B active per token), for machines with 80 GB of memory such as a Tiiny.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream OpenMDW License 1.1 also applies"
   }
  ],
  "knowledge": {

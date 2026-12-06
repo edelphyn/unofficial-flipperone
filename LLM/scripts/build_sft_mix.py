@@ -10,7 +10,7 @@ assistant message is never rendered, so a record may end on an assistant tool ca
 is trained, no output is invented). `reasoning` is always null (no model here trains on traces).
 
 Models (tokenizer/chat template from train_sft.CFG[model]["base"]):
-  gemma (Gemma 4 E2B), lfm3 (LFM3-1.7B, enable_thinking=False), granite (Granite 4.1 3B),
+  gemma (Gemma 4 E2B), lfm3 (LFM3-1.7B, enable_thinking=False), granite (Granite 4.2 8B),
   lfm25 (LFM2.5-1.2B), e4b (Gemma 4 E4B): escalate offered.   dory (Dory 1.0 4B), gemma26
   (Gemma 4 26B A4B), inkling (Inkling 2 Mini): escalation targets only, never offered.
 
@@ -128,7 +128,7 @@ SEC_ROUTE = G.SEC_HAZARD | G.SEC_PASSIVE | {
     "airodump-ng", "airmon-ng", "wifite", "bettercap", "responder", "gobuster", "ffuf", "whatweb",
     "sslscan", "enum4linux", "smbclient", "hashcat", "john", "msfconsole", "searchsploit",
     "netdiscover", "arp-scan", "hcxdumptool"}
-MODELS = ["gemma", "lfm3", "granite", "lfm25", "e4b", "dory", "gemma26", "inkling"]
+MODELS = ["gemma", "lfm3", "granite", "lfm25", "e4b", "dory", "gemma26", "inkling", "ultra"]
 # Models that are a DEFAULT somewhere (escalate offered in about half the samples). E4B became a
 # 16 GB default (Delphyn Mini Atlantic) on 2026-12-05; dory, gemma26 and inkling are only ever
 # escalation targets, so escalate is never offered to them.
@@ -1178,7 +1178,12 @@ def load_se(stats, toklen):
     by_site = collections.defaultdict(list)
     with (ROOT / "data/se/quick.jsonl").open() as f:
         for ln in f:
-            r = json.loads(ln)
+            try:  # some lines got raw control characters in the 2026-12-05 term scrub
+                r = json.loads(ln, strict=False)
+            except json.JSONDecodeError:
+                stats.setdefault("se_unreadable_lines", 0)
+                stats["se_unreadable_lines"] += 1
+                continue
             if r["site"] in SE_QUOTA and r.get("split") == "train" and r.get("accepted") is True and \
                     (r["site"] not in SE_TAGS or SE_TAGS[r["site"]] & set(r.get("tags") or [])):
                 by_site[r["site"]].append(r)

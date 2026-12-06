@@ -113,7 +113,7 @@ NC_LICENSE = ("These weights are released under **CC BY-NC 4.0** (non-commercial
               "required).\nThe upstream model's own license and terms also apply and are reproduced or "
               "linked below.")
 LICENSE = {
-    "gemma": NC_LICENSE, "lfm3": NC_LICENSE, "granite": NC_LICENSE, "lfm25": NC_LICENSE, "e4b": NC_LICENSE, "dory": NC_LICENSE, "gemma26": NC_LICENSE, "arctic": NC_LICENSE, "antarctic": NC_LICENSE, "micro_atlantic": NC_LICENSE, "micro_arctic": NC_LICENSE,
+    "gemma": NC_LICENSE, "lfm3": NC_LICENSE, "granite": NC_LICENSE, "lfm25": NC_LICENSE, "e4b": NC_LICENSE, "dory": NC_LICENSE, "gemma26": NC_LICENSE, "arctic": NC_LICENSE, "antarctic": NC_LICENSE, "micro_atlantic": NC_LICENSE, "micro_arctic": NC_LICENSE, "ultra": NC_LICENSE,
     # The preview file mirrors Unsloth's unmodified Apache-2.0 file, which we can't relicense as
     # non-commercial. The fine-tuned v0.1 weights are CC BY-NC 4.0 like the other models.
     "inkling": ("The stock preview file is Unsloth's unmodified quantization of Inkling 2 Mini and stays under "
@@ -130,7 +130,8 @@ REPOS = {"gemma": "delphyn-mini-pacific", "lfm3": "delphyn-nano-atlantic",
          "e4b": "delphyn-mini-atlantic", "dory": "delphyn-micro-antarctic",
          "gemma26": "delphyn-mini-arctic",
          "arctic": "delphyn-nano-arctic", "antarctic": "delphyn-nano-antarctic",
-         "micro_atlantic": "delphyn-micro-atlantic", "micro_arctic": "delphyn-micro-arctic"}
+         "micro_atlantic": "delphyn-micro-atlantic", "micro_arctic": "delphyn-micro-arctic",
+         "ultra": "delphyn-ultra"}  # Delphyn Ultra: Laguna S 2.1 for a Tiiny (80 GB), not a Flipper One tier
 
 
 def main():

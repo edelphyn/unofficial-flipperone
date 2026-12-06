@@ -2,7 +2,7 @@
 """v0.1 release pipeline (job "release"): every Delphyn fine-tune, one model at a time.
 
 Order: one default per tier first (Gemma 4 E2B -> Mini Pacific / Micro Atlantic / Nano Arctic,
-LFM2.5 -> Nano Pacific, Granite 4.1 3B -> Micro Pacific), then LFM3, E4B, Dory, Gemma 4 26B A4B,
+LFM2.5 -> Nano Pacific, Granite 4.2 8B -> Micro Pacific), then LFM3, E4B, Dory, Gemma 4 26B A4B,
 Inkling 2 Mini. Per model:
 
   train   scripts/train_sft.py --model M                      runs/M-sft/adapter
@@ -48,7 +48,7 @@ SPEC = {
     "gemma":   dict(name="Gemma 4 E2B", raw="gemma-4-e2b", lic=APACHE, rkllm=["gemma"],
                     gguf={"Q8_0": ["micro_atlantic"], "Q4_K_M": ["arctic"]}),
     "lfm25":   dict(name="LFM2.5-1.2B", raw="lfm2.5-1.2b", lic=LFM, rkllm=["lfm25"], gguf={"Q4_K_M": ["lfm25"]}),
-    "granite": dict(name="Granite 4.1 3B", raw="granite-4.1-3b", lic=APACHE, rkllm=["granite"],
+    "granite": dict(name="Granite 4.2 8B", raw="granite-4.2-8b", lic=APACHE, rkllm=["granite"],
                     fold_llama=True, gguf={"Q4_K_M": ["granite"]}),
     "lfm3":    dict(name="LFM3-1.7B", raw="lfm3-1.7b", lic=LFM3L, gguf={"Q4_K_M": ["lfm3"]}),
     "e4b":     dict(name="Gemma 4 E4B", raw="gemma-4-e4b", lic=APACHE, rkllm=["e4b"], gguf={"Q4_0": ["micro_arctic"]}),
@@ -72,7 +72,8 @@ BUDGET = {
           "dory": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
           # Gemma 4 E4B / 26B: 262K vocabulary (16K-token logits alone ~17 GB in fp32); same exact chunked mode
           "e4b": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
-          "gemma26": (0.25, ["--chunked-loss", "--offload-after", "8192"])}
+          "gemma26": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
+          "granite": (0.25, ["--chunked-loss", "--offload-after", "8192"])}
 # Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
 # terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
 INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"
@@ -102,7 +103,7 @@ def schedule():
     """Models of this release, in order: release/schedule.json {"order": [...]}, else ORDER."""
     try:
         order = json.loads(SCHEDULE.read_text())["order"]
-        bad = [m for m in order if m not in SPEC]
+        bad = [m for m in order if m not in SPEC and m != "ultra"]  # ultra: release_ultra.py (Mac, MLX)
         if bad:
             log(f"schedule.json: unknown models {bad} ignored")
         return [m for m in order if m in SPEC]
@@ -115,6 +116,8 @@ def sh(cmd, logname=None, env=None, cwd=ROOT):
     """Run a command. Its full output goes to logs/release/<logname>.log AND is echoed into this job's
     log (verbose job output, user 2026-12-05), prefixed with the step name. Progress-bar redraws
     (tqdm, carriage returns) are echoed at most once a minute. Returns the exit code."""
+    if logname:
+        (ROOT / "logs/release").mkdir(parents=True, exist_ok=True)
     out = open(ROOT / f"logs/release/{logname}.log", "a") if logname else None
     tag = f"[{logname}] " if logname else ""
     log("$ " + " ".join(map(str, cmd))[:300])

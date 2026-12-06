@@ -17,6 +17,7 @@
 #    train_sft.py and gen_tool_data.py resume from where they were on every start;
 #  * gets up to 30 min to stop, so a checkpoint save is never cut off.
 set -euo pipefail
+[ "$(uname -s)" = Darwin ] && exec "$(dirname "$0")/jobctl_mac.sh" "$@"  # macOS: launchd version
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LOGS="$ROOT/logs/jobs"
 mkdir -p "$LOGS"
@@ -34,15 +35,17 @@ start)
   systemctl --user reset-failed "$(unit "$name")" 2>/dev/null || true
   # KDE PowerDevil also needs its own inhibitor; machines without KDE (headless servers) skip it
   KDE_INHIBIT=""; command -v kde-inhibit >/dev/null 2>&1 && KDE_INHIBIT="kde-inhibit --power --screenSaver"
+  # sleep lock: only where this user may take one (a VM without a login seat refuses it; its host
+  # keeps itself awake instead)
+  INHIBIT=(systemd-inhibit --what=sleep:idle:handle-lid-switch --mode=block --who="flipper-$name" --why="Flipper One LLM job: $name")
+  "${INHIBIT[@]}" true 2>/dev/null || INHIBIT=()
   systemd-run --user --unit="$(unit "$name")" --collect \
     --working-directory="$ROOT" \
     -p Restart=on-failure -p RestartSec=90 -p StartLimitIntervalSec=0 \
     -p TimeoutStopSec=1800 -p KillSignal=SIGTERM -p SendSIGKILL=yes \
     -p StandardOutput="append:$LOGS/$name.log" -p StandardError="append:$LOGS/$name.log" \
     -E PYTHONUNBUFFERED=1 \
-    systemd-inhibit --what=sleep:idle:handle-lid-switch --mode=block \
-      --who="flipper-$name" --why="Flipper One LLM job: $name" \
-    $KDE_INHIBIT \
+    "${INHIBIT[@]}" $KDE_INHIBIT \
     "$@"
   sleep 2
   echo "started $(unit "$name"); log: $LOGS/$name.log"

@@ -1,11 +1,11 @@
 ---
 license: cc-by-nc-4.0
-base_model: ibm-granite/granite-4.1-3b
+base_model: ibm-granite/granite-4.2-8b
 tags: [flipper-one, flipper-one-8gb, default-model, npu, tool-calling, debian, rkllm, gguf, work-in-progress]
 ---
 # Delphyn Micro Pacific
 
-Delphyn Micro Pacific is a Flipper One Assistant model: a fine-tune of [ibm-granite/granite-4.1-3b](https://huggingface.co/ibm-granite/granite-4.1-3b)
+Delphyn Micro Pacific is a Flipper One Assistant model: a fine-tune of [ibm-granite/granite-4.2-8b](https://huggingface.co/ibm-granite/granite-4.2-8b)
 for the Flipper One's 8 GB model: **a default option on the NPU**, next to [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) on the CPU.
 Hard requests escalate to [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) or [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) on the CPU.
 
@@ -14,7 +14,7 @@ Planned files:
 - A GGUF for llama.cpp on the CPU.
 
 RKLLM doesn't support Granite's architecture, so the NPU files are built from an exactly
-equivalent Llama form of the weights. Granite's four scaling constants are folded into the weights,
+equivalent Llama form of the weights. Granite's attention scaling constant is folded into the weights,
 and we verify that the outputs match before exporting.
 
 ## Status
@@ -30,7 +30,7 @@ A small family of local assistants for the [Flipper One](https://flipper.net/pag
 | Flipper One | Default model (always loaded) | Escalation model (swapped in on `escalate`) |
 |---|---|---|
 | 4 GB | your choice: [Delphyn Nano Pacific](https://huggingface.co/espressocheese/delphyn-nano-pacific) (LFM2.5-1.2B, NPU) or [Delphyn Nano Atlantic](https://huggingface.co/espressocheese/delphyn-nano-atlantic) (LFM3-1.7B, CPU) | your choice: [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) (Gemma 4 E2B, CPU, ~4-bit) or [Delphyn Nano Antarctic](https://huggingface.co/espressocheese/delphyn-nano-antarctic) (Dory 1.0 4B, CPU, ~3-bit), if the RAM measurement confirms they fit |
-| 8 GB | your choice: [Delphyn Micro Pacific](https://huggingface.co/espressocheese/delphyn-micro-pacific) (Granite 4.1 3B, NPU) or [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) (Gemma 4 E2B, CPU, Q8_0) | your choice: [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) (Gemma 4 E4B, CPU) or [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) (Dory 1.0 4B, CPU) |
+| 8 GB | your choice: [Delphyn Micro Pacific](https://huggingface.co/espressocheese/delphyn-micro-pacific) (Granite 4.2 8B, NPU) or [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) (Gemma 4 E2B, CPU, Q8_0) | your choice: [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) (Gemma 4 E4B, CPU) or [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) (Dory 1.0 4B, CPU) |
 | 16 GB | your choice: [Delphyn Mini Pacific](https://huggingface.co/espressocheese/delphyn-mini-pacific) (Gemma 4 E2B, faster) or [Delphyn Mini Atlantic](https://huggingface.co/espressocheese/delphyn-mini-atlantic) (Gemma 4 E4B, smarter) (NPU) | your choice: [Delphyn Mini Arctic](https://huggingface.co/espressocheese/delphyn-mini-arctic) (Gemma 4 26B A4B) or [Delphyn Mini Antarctic](https://huggingface.co/espressocheese/delphyn-mini-antarctic) (Inkling 2 Mini) (CPU) |
 
 Only one model is loaded at a time: when the default calls `escalate`, the runtime swaps in the
@@ -153,5 +153,5 @@ These weights are released under **CC BY-NC 4.0** (non-commercial use, attributi
 The upstream model's own license and terms also apply and are reproduced or linked below.
 
 
-**Upstream:** Granite 4.1 by IBM, released under the Apache License 2.0. This is a modified version of
-Granite 4.1 3B; a copy of the license and IBM's notices ship with the weights.
+**Upstream:** Granite 4.2 by IBM, released under the Apache License 2.0. This is a modified version of
+Granite 4.2 8B; a copy of the license and IBM's notices ship with the weights.

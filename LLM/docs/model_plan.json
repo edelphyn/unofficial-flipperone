@@ -10,7 +10,7 @@
   },
   {
    "flipper": "8 GB",
-   "default": "user's choice: Delphyn Micro Pacific = Granite 4.1 3B (NPU) or Delphyn Micro Atlantic = Gemma 4 E2B Q8_0 (CPU, 5.38 GB peak @32K). Gemma 4 E2B can't use the NPU here: RKLLM keeps its embedding tables fp16 (7.3 GB file). No LFM models on 8 GB (user 2026-12-05)",
+   "default": "user's choice: Delphyn Micro Pacific = Granite 4.2 8B (NPU) or Delphyn Micro Atlantic = Gemma 4 E2B Q8_0 (CPU, 5.38 GB peak @32K). Gemma 4 E2B can't use the NPU here: RKLLM keeps its embedding tables fp16 (7.3 GB file). No LFM models on 8 GB (user 2026-12-05)",
    "bigger": "user's choice (CPU, swapped in on escalate, one model at a time): Delphyn Micro Arctic = Gemma 4 E4B QAT (q4_0) or Delphyn Micro Antarctic = Dory 1.0 4B (~4-5-bit) (user 2026-12-05); Atlantic/Arctic are separate 8 GB repos, same fine-tunes as Delphyn Mini Pacific / Atlantic",
    "ram": "NPU default ~1-3 GB; E4B ~6 GB peak at 32K (being measured)"
   },
@@ -92,12 +92,12 @@
    "release_name": "Delphyn Mini Atlantic (16 GB) / Delphyn Micro Arctic (8 GB)"
   },
   {
-   "name": "IBM Granite 4.1 3B",
+   "name": "IBM Granite 4.2 8B",
    "role": "8 GB NPU default (option A)",
    "maker": "IBM (US)",
-   "released": "2026-04-06",
+   "released": "2026-08-07",
    "license": "Apache 2.0",
-   "runtime": "RKLLM w4a16 for RK3576 + RK3588 after folding Granite's 4 multipliers into the weights (Llama architecture); GGUF for CPU",
+   "runtime": "RKLLM w4a16 for RK3576 + RK3588 after folding Granite's attention multiplier into the weights (Llama architecture); GGUF for CPU",
    "status": "base eval running (npu8eval); fine-tune in v0.1 (release job)",
    "release_name": "Delphyn Micro Pacific",
    "hf_repo": "espressocheese/delphyn-micro-pacific"
@@ -209,7 +209,7 @@
    "LFM3-1.7B": "https://huggingface.co/espressocheese/delphyn-nano-atlantic",
    "Inkling 2 Mini (GGUF)": "https://huggingface.co/espressocheese/delphyn-mini-antarctic",
    "data backup (private)": "https://huggingface.co/datasets/espressocheese/flipper-one-assistant-data",
-   "Granite 4.1 3B": "https://huggingface.co/espressocheese/delphyn-micro-pacific",
+   "Granite 4.2 8B": "https://huggingface.co/espressocheese/delphyn-micro-pacific",
    "Gemma 4 E4B": "https://huggingface.co/espressocheese/delphyn-mini-atlantic",
    "Collection": "https://huggingface.co/collections/espressocheese/flipper-one-assistant-6b10e0f9d6be6ba9e1f2fcdd"
   }
@@ -336,7 +336,7 @@
    "note": "watch Gemma's 262K-vocab logits memory at 16K"
   },
   {
-   "step": "Train E2B, LFM3, LFM2.5, Granite 4.1, E4B, Dory (LoRA)",
+   "step": "Train E2B, LFM3, LFM2.5, Granite 4.2 8B, E4B, Dory (LoRA)",
    "model": "GPU",
    "status": "Dory needs a training config",
    "note": "base-model evals run on the CPU meanwhile (compare_8gb_npu.sh, incl. Gemma 4 26B)"
@@ -373,6 +373,7 @@
  "decisions": [
   "2026-12-05: Granite 4.0 Micro / H Micro dropped everywhere (user): Granite 4.1 3B scores equal or better and runs on the NPU",
   "2026-12-05: 8 GB models named Delphyn Micro (user): Pacific = Granite 4.1 3B (NPU default), Atlantic = Gemma 4 E2B (CPU default), Arctic = Gemma 4 E4B, Antarctic = Dory 1.0 4B (escalation). Granite/Dory repos renamed in place; Gemma ones are new separate repos",
-  "2026-12-05: 16 GB models named Delphyn Mini (user): Pacific = Gemma 4 E2B, Atlantic = Gemma 4 E4B (NPU defaults), Arctic = Gemma 4 26B A4B, Antarctic = Inkling 2 Mini (CPU escalation); repos renamed in place. Licenses checked: Apache-2.0 has no naming clause; Inkling's Model AUP (no naming clause, covers modified versions, operator responsible for users' compliance) linked on the card"
+  "2026-12-05: 16 GB models named Delphyn Mini (user): Pacific = Gemma 4 E2B, Atlantic = Gemma 4 E4B (NPU defaults), Arctic = Gemma 4 26B A4B, Antarctic = Inkling 2 Mini (CPU escalation); repos renamed in place. Licenses checked: Apache-2.0 has no naming clause; Inkling's Model AUP (no naming clause, covers modified versions, operator responsible for users' compliance) linked on the card",
+  "2026-12-05: Delphyn Micro Pacific switched to Granite 4.2 8B (user), was Granite 4.1 3B; same Granite architecture, converted to Llama form for the NPU"
  ]
 }

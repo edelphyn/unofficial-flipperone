@@ -39,12 +39,14 @@ SAMPLING = {
     "granite": {"temperature": 0.2, "top_p": 0.95},
     "dory": {"temperature": 0.6, "top_p": 0.95},
     "inkling": {"temperature": 0.7, "top_p": 0.95},
+    "ultra": {"temperature": 1.0, "top_k": 20, "top_p": 1.0},  # Poolside's generation_config
 }
 ROLE_TEXT = {
     "default": "Everyday model for this size: quick, short answers; searches the knowledge base when it needs to.",
     "escalation": "The larger model for this size, for harder questions: better answers, slower and needs more memory.",
 }
-TEMPLATE_KWARGS = {"dory": {"enable_thinking": False}}  # as in training (train_sft CFG)
+TEMPLATE_KWARGS = {"dory": {"enable_thinking": False}, "ultra": {"enable_thinking": False},
+                   "granite": {"enable_thinking": False}}  # as in training (train_sft CFG)
 KB_SOURCES = [  # (dataset id, KB source label, license summary)
     ("delphyn-kb-cve", "cve", "Public domain (NIST NVD)"),
     ("delphyn-kb-tldr", "tldr", "CC-BY-4.0 (tldr-pages contributors)"),
@@ -123,6 +125,7 @@ def main():
                 entry["note"] = (f"On the Flipper One this model runs on the NPU. On a computer it runs as the same "
                                  f"fine-tune's GGUF, shared with {other}.")
             models.append(entry)
+    models.append(ultra_entry(SCHED))
     manifest = {
         "schema": 1, "app_version": APP_VERSION, "release": R.VERSION,
         "app_files": {f: f"{APP_BASE}/{f}"
@@ -153,6 +156,27 @@ def main():
     print(f"wrote {out}: {len(models)} models, {len(tools)} tools, {len(KB_SOURCES)} datasets")
     for e in models:
         print(f"  {e['name']:24s} {e['repo']:40s} {e['quant']:8s} {e.get('note', '')[:60]}")
+
+
+def ultra_entry(sched):
+    """Delphyn Ultra (Laguna S 2.1, 118B MoE) for 80 GB machines such as a Tiiny: its own tier in the app.
+    Trained on the Mac after v0.1 (train_ultra.py, hard 2-hour cap); the GGUF's quantization is chosen
+    after measuring, so the file pattern accepts any quant tag."""
+    card = (ROOT / "release/cards/ultra.md").read_text()
+    return {
+        "id": "ultra", "name": re.search(r"^# (.+)$", card, re.M).group(1), "tier": "Ultra (80 GB RAM)",
+        "role": "escalation", "base": "Laguna S 2.1",
+        "repo": f"{R.OWNER}/{build_cards.REPOS['ultra']}",
+        "file_regex": r"^Delphyn-Ultra-v(\d+(?:\.\d+)*)-[A-Za-z0-9_]+\.gguf$",
+        "quant": "4-bit", "engine": "llama.cpp",
+        "planned": R.VERSION if "ultra" in json.loads(R.SCHEDULE.read_text()).get("order", []) else "later",
+        "sampling": SAMPLING["ultra"], "template_kwargs": TEMPLATE_KWARGS["ultra"],
+        "model_page": f"https://huggingface.co/{R.OWNER}/{build_cards.REPOS['ultra']}",
+        "base_model": "poolside/Laguna-S-2.1",
+        "about": "The biggest Delphyn model (118B mixture of experts, about 8B active per token), for machines "
+                 "with 80 GB of memory such as a Tiiny.",
+        "license": "CC BY-NC 4.0 (non-commercial); the upstream OpenMDW License 1.1 also applies",
+    }
 
 
 def dory_sha():
