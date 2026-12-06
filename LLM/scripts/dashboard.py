@@ -9,6 +9,7 @@ Server-rendered, refreshes every 30 s in place (scroll position kept), reads onl
   envs/train/bin/python scripts/dashboard.py            # serve on 127.0.0.1:8099
   envs/train/bin/python scripts/dashboard.py --once     # print a text summary
 """
+import importlib.util as _ilu
 import argparse
 import collections
 import glob
@@ -26,6 +27,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 ROOT = Path(__file__).resolve().parent.parent
+_spec = _ilu.spec_from_file_location("eta", ROOT / "scripts/eta.py")
+ETA = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(ETA)
 JOBLOGS = ROOT / "logs/jobs"
 DRM = Path("/sys/class/drm/card0/device")
 
@@ -256,25 +260,27 @@ def job_progress(name, log):
     st = ROOT / f"runs/{run}/status.json"
     if st.exists() and (not name.startswith("release-") or "-train]" in log[-3000:]):
         d = json.loads(st.read_text())
-        eta = train_eta(ROOT / f"runs/{run}", d)
+        eta = train_eta(ROOT / f"runs/{run}", d, log)
         if eta is not None:
             d["eta_h"] = eta
         return (d["phase"], f"step {d['step']}/{d['max_steps']} · loss {fmt_num(d['loss']) if d.get('loss') else '—'}"
                 + (f" · {fmt_eta(eta)}" if eta is not None else ""), d)
+    dl = ETA.last_download(log)  # scripts/fetch_model.py downloads: bytes, speed, time left
+    if dl:
+        return ("downloading", f"{dl['done_gb']:.1f}/{dl['total_gb']:.1f} GB ({dl['pct']}%) · {dl['mb_s']:.0f} MB/s"
+                + (f" · {fmt_eta(dl['left_h'])}" if dl["left_h"] is not None else ""), {"download": dl})
+    bar = ETA.last_bar(log)  # any other job with a progress bar: conversion stages
+    if bar:
+        what = " ".join(x for x in (bar["tag"], bar["label"]) if x)
+        left = (f" · stage {fmt_eta(bar['left_h'])}" if bar["left_h"] is not None and not bar["label"].startswith("Fetching")
+                else "")
+        return "running", f"{what}: {bar['n']}/{bar['total']}{left}", {"bar": bar}
     return "running", "", {}
 
 
-def train_eta(run_dir, status):
-    """Hours left from the median time per step over the last logs (ignores stop/resume pauses)."""
-    try:
-        mets = [json.loads(l) for l in (run_dir / "metrics.jsonl").read_text().splitlines()[-40:]]
-    except (OSError, ValueError):
-        return None
-    pts = [(m["t"], m["step"]) for m in mets if "loss" in m and m.get("t")][-8:]
-    rates = sorted((t2 - t1) / (s2 - s1) for (t1, s1), (t2, s2) in zip(pts, pts[1:]) if s2 > s1)
-    if not rates or not status.get("max_steps"):
-        return None
-    return max(0, status["max_steps"] - (status.get("step") or 0)) * rates[len(rates) // 2] / 3600
+def train_eta(run_dir, status, log=""):
+    """Hours left (scripts/eta.py, the same estimate the cluster scheduler uses)."""
+    return ETA.training(run_dir, log).get("hours_left")
 
 
 NOISE = re.compile(r"slot (print_timing|update_slots|launch_slot|release)|srv\s+log_server|^\s*$")
@@ -354,7 +360,7 @@ def mac_jobs():
                      "since": since[4:20], "restarts": info.get("runs"), "wake_lock": state == "active",
                      "runtime_h": (time.time() - t0) / 3600 if t0 and state == "active" else None,
                      "mem_gb": mem, "cpu_pct": None, "procs": 0, "phase": phase, "progress": prog,
-                     "detail": detail, "command": cmd, "description": desc[0], "outputs": desc[1], "deps": []})
+                     "detail": detail, "command": cmd, "description": desc[0], "outputs": desc[1], "deps": [], "level": 0})
     return rows
 
 
@@ -567,7 +573,8 @@ def collect():
         else:
             remote_err[name] = rows.get("error", "unreachable")
     return {"remote_errors": remote_err, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "jobs": jl, "machine": machine(),
-            "finished": finished_jobs({r["job"] for r in jl} if isinstance(jl, list) else set()),
+            "finished": [f for f in finished_jobs({r["job"] for r in jl} if isinstance(jl, list) else set())
+                         if primary_job(f)] if isinstance(jl, list) else [],
             "teacher": teacher(), "generation": {g: generation(g) for g in gens}, "quant": quant(),
             "training": training(), "lab": lab(), "logs": tails()}
 
@@ -698,10 +705,61 @@ def err(d):
     return f'<p class="muted">unavailable: {e(d["error"])}</p>' if isinstance(d, dict) and "error" in d else None
 
 
+# Housekeeping the job list leaves out (timers and small periodic jobs): only primary work is shown,
+# meaning training / release / eval / conversion / generation jobs and model downloads.
+HIDDEN_JOBS = {"dashboard", "scheduler", "memlog", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
+
+
+def primary_job(r):
+    n = r.get("job", "")
+    return not n.endswith(".timer") and n not in HIDDEN_JOBS
+
+
+def cluster_html(mlabel):
+    """The cluster queue (scripts/cluster.py): per machine what runs now and until when, then every
+    queued job with the machine it is planned on and its planned start / finish (re-planned each minute)."""
+    try:
+        st = json.loads((ROOT / "runs/cluster/state.json").read_text())
+    except (OSError, ValueError):
+        return ""
+    tasks = st.get("tasks", [])
+    now = time.time()
+    nrows = ""
+    for n, node in st.get("nodes", {}).items():
+        mine = [t for t in tasks if t["state"] == "running" and t.get("node") == n]
+        nxt = [t for t in tasks if t["state"] == "pending" and (t.get("plan") or {}).get("node") == n]
+        cur = "; ".join(f'<b>{e(t["id"])}</b> ({e(t.get("progress") or "")}'
+                        + (f', {"~" if t.get("eta_kind") == "measured" else "est. "}'
+                           f'{time.strftime("%a %H:%M", time.localtime(now + 3600 * t["remaining_h"]))}'
+                           if t.get("remaining_h") is not None else "") + ")" for t in mine) or '<span class="muted">idle</span>'
+        nrows += (f'<tr><td><b>{e(mlabel.get(n, node.get("label", n)))}</b>'
+                  + ('<br><span class="pill bad">unreachable</span>' if node.get("_unreachable") else "")
+                  + f'</td><td>{cur}</td><td>{len(nxt)}</td></tr>')
+    pend = [t for t in tasks if t["state"] == "pending"]
+    prow = ""
+    for t in pend:
+        pl = t.get("plan") or {}
+        prow += (f'<tr><td><b>{e(t["id"])}</b>' + (f' <span class="muted">{e(t["group"])}</span>' if t.get("group") else "")
+                 + f'</td><td>{e(mlabel.get(pl.get("node"), pl.get("node") or "—"))}</td>'
+                 f'<td>{e(pl.get("start") or "—")}</td><td>{e(pl.get("finish") or "—")}</td>'
+                 f'<td class="muted">{e(", ".join(t.get("after", [])) or "—")}</td><td class="muted">{e("; ".join(x for x in (t.get("note"), pl.get("note")) if x))}</td></tr>')
+    done = [t for t in tasks if t["state"] in ("done", "stopped")]
+    return (f'<h2 style="margin-top:14px">Cluster: machines</h2><table><tr><th>machine</th><th>running now (ends ~)</th>'
+            f'<th>queued here</th></tr>{nrows}</table><p class="muted" style="margin:4px 0 0">~ = measured from the job'
+            f' progress so far; est. = planning estimate (no progress measure yet).</p>'
+            f'<h2 style="margin-top:14px">Cluster queue ({len(pend)}): planned where it finishes first</h2>'
+            f'<table><tr><th>job</th><th>planned on</th><th>start</th><th>finish</th><th>after</th><th></th></tr>{prow}</table>'
+            + (f'<p class="muted">finished: ' + ", ".join(f'{e(t["id"])} ({e(t["state"])})' for t in done) + '</p>' if done else "")
+            + f'<p class="muted" style="margin:6px 0 0">Planned jobs move freely until they start; a running job stays '
+              f'on its machine. Plan updated {e(st.get("updated", ""))}.</p>')
+
+
 def render(s):
     parts = []
     # Jobs
     j = s["jobs"]
+    if isinstance(j, list):
+        j = [r for r in j if primary_job(r)]
     if err(j):
         parts.append(card("Jobs", err(j)))
     else:
@@ -746,7 +804,7 @@ def render(s):
             cpu = num(r["cpu_pct"], ".0f", "…") + ("%" if r["cpu_pct"] is not None else "")
             ram = num(r["mem_gb"], ".1f") + (" GiB" if r["mem_gb"] is not None else "")
             flags = ("🔒" if r["wake_lock"] else "") + (f" ↻{r['restarts']}" if r["restarts"] not in ("0", None) else "")
-            indent = f'<span class="muted" style="padding-left:{(r["level"] - 1) * 14}px">↳ </span>' if r["level"] else ""
+            indent = f'<span class="muted" style="padding-left:{(r.get("level", 1) - 1) * 14}px">↳ </span>' if r.get("level") else ""
             deps = ", ".join(d for d in r["deps"] if d in active_names) or "—"
             return (f'<tr><td style="white-space:nowrap">{indent}<a href="{link(r)}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
                     f'<td class="muted">{e(deps)}</td><td>{pill(r)}</td>'
@@ -763,7 +821,7 @@ def render(s):
                         f'<td class="muted">{e(", ".join(d for d in r["deps"] if d in active_names) or "—")}</td><td>{e(r["progress"]) or "—"}</td></tr>'), 3)
         queued_html = (f'<h2 style="margin-top:14px">Queued ({len(queued)})</h2>'
                        f'<table><tr><th>job</th><th>waits for</th><th>expected start</th></tr>{qrows}</table>'
-                       if queued else "")
+                       if queued else "") + cluster_html(mlabel)
         try:  # steps after the queue that can't be scheduled yet (docs/model_plan.json "pipeline")
             plan = json.loads((ROOT / "docs/model_plan.json").read_text()).get("pipeline", [])
         except (OSError, ValueError):

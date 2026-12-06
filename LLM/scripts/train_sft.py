@@ -29,6 +29,7 @@ import math
 import os
 import random
 import signal
+import sys
 import time
 from pathlib import Path
 
@@ -270,6 +271,45 @@ def on_battery_low(threshold=25):
     return False
 
 
+def battery_level():
+    """Highest battery charge in percent, or None on machines without a battery."""
+    caps = []
+    for bat in glob.glob("/sys/class/power_supply/BAT*"):
+        try:
+            caps.append(int(Path(bat, "capacity").read_text().strip()))
+        except (OSError, ValueError):
+            pass
+    return max(caps) if caps else None
+
+
+def wait_for_power(out, resume_pct):
+    """After a battery stop: wait (no GPU work, model unloaded at exec) until the battery is back to
+    resume_pct, then return True so the caller restarts training from the checkpoint it just saved.
+    Returns False if the job is stopped by hand while waiting (jobctl stop / SIGTERM)."""
+    STOP.update(requested=False, why=None)
+    st = out / "status.json"
+    try:
+        d = json.loads(st.read_text())
+        d.update(phase="waiting for power", updated=time.strftime("%Y-%m-%d %H:%M:%S"))
+        st.write_text(json.dumps(d, indent=1))
+    except (OSError, ValueError):
+        pass
+    said = None
+    while not STOP["requested"]:
+        lvl = battery_level()
+        if lvl is None or lvl >= resume_pct:
+            print(f"[train] battery at {lvl}% (resume at {resume_pct}%): resuming from the checkpoint "
+                  f"({time.strftime('%a %H:%M')})", flush=True)
+            return True
+        msg = f"[train] waiting for power: battery {lvl}%, resuming at {resume_pct}%"
+        if msg != said:
+            print(msg + f" ({time.strftime('%a %H:%M')})", flush=True)
+            said = msg
+        time.sleep(60)
+    print("[train] stopped by hand while waiting for power", flush=True)
+    return False
+
+
 # Dory is a looped model whose loop count can be set at inference (1-4; NVIDIA's default 2). Loop-aware
 # training (user 2026-12-05): each optimizer step runs a random loop count, weighted toward 2, so the
 # fine-tune works at every setting. Evaluation and the saved config stay at 2 loops.
@@ -415,6 +455,8 @@ def main():
     ap.add_argument("--fresh", action="store_true", help="ignore existing checkpoints")
     ap.add_argument("--ckpt-minutes", type=int, default=30, help="also checkpoint this often")
     ap.add_argument("--battery-pct", type=int, default=25, help="stop if on battery at/below this")
+    ap.add_argument("--battery-resume-pct", type=int, default=50,
+                    help="after a battery stop, resume automatically once the battery is back to this")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--sample-frac", type=float, default=1.0,
                     help="train on a seeded random fraction of the training examples (v0.1: 0.25)")
@@ -523,6 +565,10 @@ def main():
         print(f"[train] stopped cleanly ({STOP['why']}) at step {trainer.state.global_step}; "
               f"restart the same command to resume", flush=True)
         (out / "STOPPED").write_text(STOP["why"] or "")
+        if STOP["why"] == "battery_low" and wait_for_power(out, a.battery_resume_pct):
+            (out / "STOPPED").unlink(missing_ok=True)
+            sys.stdout.flush()
+            os.execv(sys.executable, [sys.executable] + sys.argv)  # fresh process: resumes the checkpoint
         return
     model.save_pretrained(out / "adapter")
     tok.save_pretrained(out / "adapter")
