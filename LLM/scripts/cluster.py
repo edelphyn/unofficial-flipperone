@@ -339,7 +339,7 @@ def cycle(dry=False):
             continue
         n, start, end, note = pl.get(t["id"], (None, None, None, ""))
         t["plan"] = {"node": n, "start": start and time.strftime("%a %H:%M", time.localtime(start)),
-                     "finish": end and time.strftime("%a %H:%M", time.localtime(end)), "note": note}
+                     "finish": end and time.strftime("%a %H:%M", time.localtime(end)), "finish_ts": end, "note": note}
         if not n:
             continue
         node = ns[n]
@@ -438,6 +438,9 @@ def main():
                 ns = nodes()
                 q = json.loads(QUEUE.read_text())
                 threading.Thread(target=copy_checkpoints, args=(q["tasks"], ns), daemon=True).start()
+                if n % 10 == 0:  # the public status page (only where its publishing repo is set up)
+                    subprocess.Popen([sys.executable, str(ROOT / "scripts/public_status.py"), "--push"], cwd=ROOT,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 bad = mesh.replicate(ns, code=(n % 10 == 0))
                 if bad and n % 10 == 0:
                     log(f"copy of the cluster files did not reach: {', '.join(bad)}")
