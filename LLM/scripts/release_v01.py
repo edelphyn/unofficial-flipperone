@@ -76,7 +76,9 @@ BUDGET = {
           "granite": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
           # Inkling: 201K vocabulary; its full logits swung GPU memory 55 -> 105 GB per step and filled the Z13's
           # GTT twice (machine froze, 2026-12-06). Chunked mode verified against its own loss (bf16, grads 2.6e-3)
-          "inkling": (0.25, ["--chunked-loss", "--offload-after", "8192"])}
+          # Its examples stop at 8192 tokens, so offload from 2048 and 1024-position feed-forward chunks: at the 16 GiB-
+          # reserve cap (89 of 105 GiB) a backward still asked for 5.6 GiB more at 4096 / 8192 (2026-12-06 07:41)
+          "inkling": (0.25, ["--chunked-loss", "--offload-after", "2048", "--ff-chunk", "1024"])}
 # Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
 # terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
 INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"
@@ -310,8 +312,8 @@ def size_gb(p):
     return p.stat().st_size / 1e9
 
 
-# v0.1 ships the Flipper One's RK3576 only (user 2026-12-06). The RK3588 has no 4-bit weights (w4a16 refused by
-# rkllm-toolkit 1.3.1; w8a8 works) and every conversion takes hours, so RK3588 (w8a8) comes in a later release.
+# NPU builds target the Flipper One's RK3576 only (user 2026-12-06: RK3588 only if the user asks for it). Note for
+# then: the RK3588 has no 4-bit weights (rkllm-toolkit 1.3.1 refuses w4a16 for it; w8a8 works).
 NPU_PLATFORMS = ("RK3576",)
 
 
@@ -534,6 +536,7 @@ def main():
     subprocess.run([str(ROOT / "scripts/jobctl.sh"), "stop", "teacher"], cwd=ROOT)
     step("all", "mix", lambda: sh([PY, "scripts/build_sft_mix.py", "--models", ",".join(ORDER + LATER)], "mix") == 0)
     done = set()
+    failed = []  # models whose train / merge / GGUF step failed this run
     while True:  # the schedule is re-read before each model: edits apply without restarting the job
         todo = [m for m in (a.models.split(",") if a.models else schedule()) if m not in done]
         if not todo:
@@ -543,6 +546,7 @@ def main():
         log(f"=== {m} ({SPEC[m]['name']})")
         if not (step(m, "train", lambda: do_train(m)) and step(m, "merge", lambda: do_merge(m))
                 and step(m, "gguf", lambda: do_gguf(m))):
+            failed.append(m)
             continue
         if SPEC[m].get("rkllm") and not a.no_rkllm and not step(m, "rkllm", lambda: do_rkllm(m)):
             log(f"{m}: continuing without the RKLLM files")
@@ -550,6 +554,11 @@ def main():
     if a.restart_teacher or not a.models:
         log("all models processed; restarting the teacher server")
         subprocess.run([str(ROOT / "scripts/jobctl.sh"), "start", "teacher", "--"] + TEACHER, cwd=ROOT)
+    if failed:
+        # not "done": the job manager restarts the job (training resumes from its checkpoint) and the
+        # scheduler doesn't take it for finished
+        print(f"FAILED release ({', '.join(failed)}); restart resumes from the last checkpoint", flush=True)
+        sys.exit(1)
     print("done release", flush=True)
 
 

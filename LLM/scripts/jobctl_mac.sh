@@ -32,6 +32,7 @@ start)
   if [ "$(state "$name")" = running ]; then echo "$(label "$name") is already running"; exit 1; fi
   launchctl bootout "$dom/$(label "$name")" 2>/dev/null || true
   printf '%q ' "$@" > "$LOGS/$name.cmd"
+  touch "$LOGS/$name.wanted"
   date '+%a %Y-%m-%d %H:%M:%S %Z' > "$LOGS/$name.started"
   cat > "$(plist "$name")" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,7 +41,7 @@ start)
  <key>Label</key><string>$(label "$name")</string>
  <key>ProgramArguments</key><array>
   <string>/usr/bin/caffeinate</string><string>-ims</string>
-  <string>/bin/bash</string><string>-c</string><string>$(xml "cd $(printf '%q' "$ROOT") && exec $(cat "$LOGS/$name.cmd")")</string>
+  <string>/bin/bash</string><string>-c</string><string>$(xml "cd $(printf '%q' "$ROOT") && { [ -f logs/jobs/$name.wanted ] || exit 0; } && exec scripts/jobwrap.sh $name -- $(cat "$LOGS/$name.cmd")")</string>
  </array>
  <key>WorkingDirectory</key><string>$(xml "$ROOT")</string>
  <key>EnvironmentVariables</key><dict>
@@ -65,6 +66,7 @@ pause)  kill -STOP "$(pid_of "${1:?name}")"; echo "paused $(label "$1")" ;;
 resume) kill -CONT "$(pid_of "${1:?name}")"; echo "resumed $(label "$1")" ;;
 stop)
   name=${1:?name}
+  rm -f "$LOGS/$name.wanted"   # stopped on purpose: stays down after a reboot / login
   p=$(pid_of "$name"); [ -n "$p" ] && kill -CONT "$p" 2>/dev/null || true
   echo "stopping $(label "$name") gracefully (training saves first; can take a few minutes)..."
   launchctl bootout "$dom/$(label "$name")" 2>/dev/null || true
@@ -78,6 +80,11 @@ status)
   for n in "${names[@]}"; do
     s=$(state "$n"); echo "$(label "$n"): ${s:-not loaded}$( [ -n "$(pid_of "$n")" ] && echo " (pid $(pid_of "$n"))")"
   done
+  ;;
+boot)
+  # at login after a reboot: the job agents load by themselves (RunAtLoad) and run only if still wanted;
+  # this only runs the machine's private boot hook (e.g. starting its Linux VM)
+  [ -x "$ROOT/scripts/remote/boot_hook.sh" ] && "$ROOT/scripts/remote/boot_hook.sh" || true
   ;;
 logs)
   name=${1:?name}

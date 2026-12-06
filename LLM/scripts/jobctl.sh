@@ -7,6 +7,7 @@
 #   scripts/jobctl.sh stop   NAME     graceful: training checkpoints and exits (resume = start again)
 #   scripts/jobctl.sh status [NAME]   state, wake locks, training progress
 #   scripts/jobctl.sh logs   NAME [-f]
+#   scripts/jobctl.sh boot            restart the jobs a crash / reboot cut off (run at boot by flipper-boot)
 #
 # Each job:
 #  * runs as systemd user unit flipper-NAME, independent of terminals and Claude sessions
@@ -15,7 +16,10 @@
 #    mode KDE PowerDevil owns the lid switch, so the systemd lock alone isn't enough);
 #  * restarts after a crash (e.g. if the machine suspended anyway and the GPU context was lost);
 #    train_sft.py and gen_tool_data.py resume from where they were on every start;
-#  * gets up to 30 min to stop, so a checkpoint save is never cut off.
+#  * gets up to 30 min to stop, so a checkpoint save is never cut off;
+#  * comes back after a reboot or crash: its command is kept in logs/jobs/NAME.cmd and it stays "wanted"
+#    (logs/jobs/NAME.wanted) until it finishes on its own or is stopped with jobctl stop (scripts/jobwrap.sh);
+#    the persistent unit flipper-boot (scripts/install_boot.sh) runs `jobctl.sh boot` at every boot.
 set -euo pipefail
 [ "$(uname -s)" = Darwin ] && exec "$(dirname "$0")/jobctl_mac.sh" "$@"  # macOS: launchd version
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,6 +37,9 @@ start)
     echo "$(unit "$name") is already running"; exit 1
   fi
   systemctl --user reset-failed "$(unit "$name")" 2>/dev/null || true
+  printf '%q ' "$@" > "$LOGS/$name.cmd"
+  date '+%a %Y-%m-%d %H:%M:%S %Z' > "$LOGS/$name.started"
+  touch "$LOGS/$name.wanted"
   # KDE PowerDevil also needs its own inhibitor; machines without KDE (headless servers) skip it
   KDE_INHIBIT=""; command -v kde-inhibit >/dev/null 2>&1 && KDE_INHIBIT="kde-inhibit --power --screenSaver"
   # sleep lock: only where this user may take one (a VM without a login seat refuses it; its host
@@ -46,7 +53,7 @@ start)
     -p StandardOutput="append:$LOGS/$name.log" -p StandardError="append:$LOGS/$name.log" \
     -E PYTHONUNBUFFERED=1 \
     "${INHIBIT[@]}" $KDE_INHIBIT \
-    "$@"
+    "$ROOT/scripts/jobwrap.sh" "$name" -- "$@"
   sleep 2
   echo "started $(unit "$name"); log: $LOGS/$name.log"
   "$0" status "$name"
@@ -61,6 +68,7 @@ resume)
   ;;
 stop)
   u=$(unit "${1:?name}")
+  rm -f "$LOGS/$1.wanted"   # stopped on purpose: stays down after a reboot
   systemctl --user kill --signal=SIGCONT "$u" 2>/dev/null || true   # a frozen job can't see SIGTERM
   echo "stopping $u gracefully (training saves a checkpoint first; can take a few minutes)..."
   systemctl --user stop "$u"
@@ -82,6 +90,22 @@ status)
   echo "wake locks held by jobs:"; systemd-inhibit --list --no-legend 2>/dev/null | grep flipper- | awk '{print "  "$1": "$5}' || echo "  none"
   for s in "$ROOT"/runs/*/status.json; do
     [ -f "$s" ] || continue; python3 -c "import json,sys;d=json.load(open(sys.argv[1]));print(f\"  {sys.argv[1].split('/')[-2]}: {d['phase']} step {d['step']}/{d['max_steps']} ({d['progress']*100:.1f}%) loss={d['loss']} eval={d['eval_loss']} updated {d['updated']}\")" "$s"
+  done
+  ;;
+boot)
+  # after a reboot / crash: start every job that is still wanted and not running. A job whose log already
+  # ends with its "done ..." line finished (started before jobwrap existed): forget it instead.
+  [ -x "$ROOT/scripts/remote/boot_hook.sh" ] && "$ROOT/scripts/remote/boot_hook.sh" || true
+  for w in "$LOGS"/*.wanted; do
+    [ -f "$w" ] || continue
+    name=$(basename "$w" .wanted)
+    if systemctl --user is-active --quiet "$(unit "$name")"; then continue; fi
+    if tail -n 3 "$LOGS/$name.log" 2>/dev/null | grep -q '^done '; then rm -f "$w"; echo "[boot] $name: finished before; not restarted"; continue; fi
+    [ -s "$LOGS/$name.cmd" ] || { echo "[boot] $name: no saved command; skipped"; continue; }
+    eval "set -- $(cat "$LOGS/$name.cmd")"
+    echo "[boot] $(date '+%a %H:%M') restarting $name: $*"
+    echo "[boot $(date '+%a %H:%M:%S')] restarted after a reboot / crash" >> "$LOGS/$name.log"
+    "$0" start "$name" -- "$@" >/dev/null || echo "[boot] $name: start failed"
   done
   ;;
 logs)

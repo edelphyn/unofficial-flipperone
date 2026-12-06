@@ -707,12 +707,44 @@ def err(d):
 
 # Housekeeping the job list leaves out (timers and small periodic jobs): only primary work is shown,
 # meaning training / release / eval / conversion / generation jobs and model downloads.
-HIDDEN_JOBS = {"dashboard", "scheduler", "memlog", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
+HIDDEN_JOBS = {"dashboard", "scheduler", "memlog", "watchdog", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
 
 
 def primary_job(r):
     n = r.get("job", "")
     return not n.endswith(".timer") and n not in HIDDEN_JOBS
+
+
+def incidents_card(mlabel):
+    """Machine crashes, reboots and dropouts from scripts/watchdog.py (last 7 days, newest first)."""
+    try:
+        rows = [json.loads(l) for l in (ROOT / "runs/cluster/incidents.jsonl").read_text().splitlines() if l.strip()]
+    except (OSError, ValueError):
+        return None
+    cutoff = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 7 * 86400))
+    rows = [r for r in rows if r.get("time", "") >= cutoff][::-1]
+    if not rows:
+        return None
+    down = {}
+    for r in reversed(rows):  # oldest first: is a machine still unreachable?
+        if r["kind"] == "unreachable":
+            down[r["node"]] = r
+        elif r["kind"] in ("back", "rebooted"):
+            down.pop(r["node"], None)
+    pills = {"rebooted": "bad", "unreachable": "bad", "back": "ok"}
+    trs = "".join(
+        f'<tr><td>{e(r["time"])}</td><td>{e(mlabel.get(r["node"], r.get("label", r["node"])))}</td>'
+        f'<td><span class="pill {pills.get(r["kind"], "warn")}">{e(r["kind"])}</span></td>'
+        f'<td>{e(r.get("likely_cause") or r.get("detail") or "")}'
+        + (f'<br><span class="muted">last seen {e(r["last_seen"])}, booted {e(r["booted"])}</span>' if r.get("booted") else "")
+        + "".join(f'<br><span class="muted" style="font-size:90%">{e(k[:160])}</span>' for k in r.get("kernel", [])[:3])
+        + '</td></tr>' for r in rows[:15])
+    head = (f'<p><span class="pill bad">down now</span> ' + ", ".join(e(mlabel.get(n, n)) for n in down) + "</p>" if down else "")
+    return card(f"Incidents: machine crashes and dropouts ({len(rows)} in 7 days)",
+                head + f'<table><tr><th>when</th><th>machine</th><th>what</th><th>likely cause / evidence</th></tr>{trs}</table>'
+                '<p class="muted" style="margin:6px 0 0">Watched every minute (scripts/watchdog.py). Jobs cut off by a '
+                'reboot restart by themselves (flipper-boot); the Mac needs its password after a restart (FileVault).</p>',
+                wide=True)
 
 
 def cluster_html(mlabel):
@@ -849,6 +881,9 @@ def render(s):
                           '<p class="muted" style="margin:8px 0 0">↳ marks a job that uses the jobs above it. CPU and RAM '
                           'are per job (its systemd cgroup, children included); GPU memory is under Machine. '
                           '🔒 = holds a wake lock.</p>', wide=True))
+    inc = incidents_card(locals().get("mlabel", {}))
+    if inc:
+        parts.insert(0, inc)
     parts.append(history_card())
     for run, d in training_runs().items():
         parts.append(card(f"Training: {run}", training_detail(d), wide=True))

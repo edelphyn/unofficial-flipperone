@@ -487,6 +487,8 @@ def main():
     ap.add_argument("--chunked-loss", action="store_true",
                     help="compute the loss and feed-forward blocks in chunks (same math, far less GPU memory at long "
                          "lengths; any causal LM with a plain or self-scaling output layer, Gemma soft-capping included)")
+    ap.add_argument("--ff-chunk", type=int, default=4096,
+                    help="with --chunked-loss: positions per feed-forward chunk (smaller = less GPU memory, same math)")
     ap.add_argument("--offload-after", type=int, default=None,
                     help="with --chunked-loss: sequences longer than this keep backward tensors in system RAM")
     ap.add_argument("--max-hours", type=float, default=None,
@@ -573,7 +575,7 @@ def main():
         print(f"[train] {gpu_gb:.1f} GB GPU: using --chunked-loss --offload-after {a.offload_after}", flush=True)
     ChunkedLossTrainer.offload_after = a.offload_after
     if a.chunked_loss:
-        print(f"[train] chunked loss; feed-forward chunked in {chunk_feed_forward(model)} layers", flush=True)
+        print(f"[train] chunked loss; feed-forward chunked in {chunk_feed_forward(model, chunk=a.ff_chunk)} layers", flush=True)
     trainer = (ChunkedLossTrainer if a.chunked_loss else Trainer)(model=model, args=args, train_dataset=train_set, eval_dataset=eval_set,
                       data_collator=TokenBudgetCollator(tok.pad_token_id),
                       callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)]
