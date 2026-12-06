@@ -83,10 +83,18 @@ def log_size(node, job):
         return 0
 
 
+# A model folder counts only when complete: config present, every shard its index names on disk, and no
+# download still in progress (partial files written in the last 15 min; older ones are leftovers) (a half-downloaded folder sent Granite to a machine without its weights, 2026-12-06).
+COMPLETE = ("cd {p} 2>/dev/null && test -f config.json && test -z \"$(find .cache/huggingface/download -name '*.incomplete' -mmin -15 2>/dev/null | head -1)\" "
+            "&& {{ test ! -f model.safetensors.index.json || python3 -c \"import json,os,sys; "
+            "m=json.load(open('model.safetensors.index.json'))['weight_map']; "
+            "sys.exit(0 if all(os.path.exists(f) for f in set(m.values())) else 1)\"; }}")
+
+
 def has_paths(node, paths):
     if not paths:
         return True
-    rc, _ = run_on(node, " && ".join(f"test -e {shlex.quote(p)}" for p in paths))
+    rc, _ = run_on(node, " && ".join("( " + COMPLETE.format(p=shlex.quote(p)) + " )" for p in paths))
     return rc == 0
 
 
@@ -157,9 +165,20 @@ def plan(q, ns, now):
         elif t["state"] == "done":
             finish[t["id"]] = now
     out = {}
-    for t in q["tasks"]:
-        if t["state"] != "pending":
-            continue
+    # queue order, but a job is planned only after the jobs it waits for (several passes)
+    todo = [t for t in q["tasks"] if t["state"] == "pending"]
+    order, progress = [], True
+    while todo and progress:
+        progress = False
+        for t in list(todo):
+            if all(d in finish or d in {o["id"] for o in order} for d in t.get("after", [])):
+                order.append(t)
+                todo.remove(t)
+                progress = True
+    for t in todo:  # waits for something that is neither running, done nor planned (e.g. a stopped job)
+        deps = t.get("after", [])
+        out[t["id"]] = (None, None, None, "waits for " + ", ".join(d for d in deps if d not in finish))
+    for t in order:
         deps = t.get("after", [])
         if any(d not in finish for d in deps):
             out[t["id"]] = (None, None, None, "waits for " + ", ".join(d for d in deps if d not in finish))
@@ -214,6 +233,9 @@ def cycle(dry=False):
         if act:
             if t in q["tasks"]:
                 t["remaining_h"] = round(remaining_h(t, node), 2)
+            continue
+        rc_w, _ = run_on(node, f"test -f logs/jobs/{shlex.quote(t['id'])}.wanted")
+        if rc_w == 0:  # still wanted: it is between a restart and its next start (or comes back at boot)
             continue
         tail = log_after(node, t["id"], t.get("log_offset", 0))
         done = any(l.startswith(t.get("done_marker", "done ")) for l in tail.splitlines()[-3:])

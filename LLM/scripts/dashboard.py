@@ -881,9 +881,7 @@ def render(s):
                           '<p class="muted" style="margin:8px 0 0">↳ marks a job that uses the jobs above it. CPU and RAM '
                           'are per job (its systemd cgroup, children included); GPU memory is under Machine. '
                           '🔒 = holds a wake lock.</p>', wide=True))
-    inc = incidents_card(locals().get("mlabel", {}))
-    if inc:
-        parts.insert(0, inc)
+    inc = incidents_card(locals().get("mlabel", {}))  # shown last (bottom of the page)
     parts.append(history_card())
     for run, d in training_runs().items():
         parts.append(card(f"Training: {run}", training_detail(d), wide=True))
@@ -964,7 +962,7 @@ def render(s):
     return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flipper LLM jobs</title><style>{CSS}{CHART_CSS}</style></head>
 <body><header><h1>Flipper One LLM jobs</h1><span class="muted"><a href="/models">model plan</a> · <a href="/evals">evaluations</a> · updated {e(s["time"])} · refreshes every 30 s</span></header>
-<main>{"".join(parts)}</main>{CHART_JS}{REFRESH_JS}</body></html>'''
+<main>{"".join(parts + ([inc] if inc else []))}</main>{CHART_JS}{REFRESH_JS}</body></html>'''
 
 
 # --- History sampler + charts ------------------------------------------------------------------

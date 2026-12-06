@@ -573,6 +573,18 @@ def main():
         # small GPU (the 8 GB laptop): same math, chunked so 16K-token examples fit (verified 2026-12-05)
         a.chunked_loss, a.offload_after = True, a.offload_after or 8192
         print(f"[train] {gpu_gb:.1f} GB GPU: using --chunked-loss --offload-after {a.offload_after}", flush=True)
+    # Out-of-memory step-down (unattended runs, 2026-12-06): every GPU out-of-memory error is counted in
+    # oom_level, and each restart uses a smaller footprint with the same math. Level 1: half-size feed-forward
+    # chunks (GPU memory only); 2: quarter-size and offload from 1024 tokens; 3+: eighth-size, offload from 512.
+    # Smaller chunks come first because offloading moves memory into system RAM, the tighter side on an APU.
+    oom_file = out / "oom_level"
+    level = int(oom_file.read_text()) if oom_file.exists() else 0
+    if level and a.chunked_loss:
+        a.ff_chunk = max(128, a.ff_chunk >> min(level, 3))
+        if level >= 2:
+            a.offload_after = min(a.offload_after or 8192, 1024 if level == 2 else 512)
+        print(f"[train] out-of-memory step-down level {level}: feed-forward chunks of {a.ff_chunk}, "
+              f"offload from {a.offload_after} tokens", flush=True)
     ChunkedLossTrainer.offload_after = a.offload_after
     if a.chunked_loss:
         print(f"[train] chunked loss; feed-forward chunked in {chunk_feed_forward(model, chunk=a.ff_chunk)} layers", flush=True)
@@ -585,7 +597,13 @@ def main():
     if not resume:  # a fresh run starts a fresh curve (the dashboard plots metrics.jsonl)
         (out / "metrics.jsonl").unlink(missing_ok=True)
     print(f"[train] {'resuming from ' + resume if resume else 'starting fresh'}", flush=True)
-    trainer.train(resume_from_checkpoint=resume)
+    try:
+        trainer.train(resume_from_checkpoint=resume)
+    except torch.OutOfMemoryError:
+        oom_file.write_text(str(level + 1))
+        print(f"[train] GPU out of memory at step {trainer.state.global_step}: restarting from the last checkpoint "
+              f"at step-down level {level + 1}", flush=True)
+        raise
     if STOP["requested"]:
         print(f"[train] stopped cleanly ({STOP['why']}) at step {trainer.state.global_step}; "
               f"restart the same command to resume", flush=True)
