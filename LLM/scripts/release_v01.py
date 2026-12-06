@@ -8,7 +8,7 @@ Inkling 2 Mini. Per model:
   train   scripts/train_sft.py --model M                      runs/M-sft/adapter
   merge   LoRA -> full bf16 checkpoint                        runs/M-sft/merged
   gguf    llama.cpp convert + quantize (+ importance matrix where marked)
-  rkllm   RKLLM w4a16 for RK3576 (Flipper One) and RK3588     (NPU models only)
+  rkllm   RKLLM w4a16 for the RK3576 (Flipper One)              (NPU models only)
   upload  release repos (Delphyn ...) + raw full-weight repo flipper-one-assistant-<base>
           README from build_cards.py with a measured "Files" section; licenses shipped
 
@@ -73,7 +73,10 @@ BUDGET = {
           # Gemma 4 E4B / 26B: 262K vocabulary (16K-token logits alone ~17 GB in fp32); same exact chunked mode
           "e4b": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
           "gemma26": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
-          "granite": (0.25, ["--chunked-loss", "--offload-after", "8192"])}
+          "granite": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
+          # Inkling: 201K vocabulary; its full logits swung GPU memory 55 -> 105 GB per step and filled the Z13's
+          # GTT twice (machine froze, 2026-12-06). Chunked mode verified against its own loss (bf16, grads 2.6e-3)
+          "inkling": (0.25, ["--chunked-loss", "--offload-after", "8192"])}
 # Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
 # terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
 INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"
@@ -268,14 +271,14 @@ def do_rkllm(m):
             return False
         src = llama_dir
     out = run_dir(m) / "rkllm"
-    for plat in ("RK3576", "RK3588"):
+    for plat in NPU_PLATFORMS:
         if list(out.glob(f"*_{plat}.rkllm")):
             continue
         env = {"RK_PLATFORM": plat, "RK_DEVICE": "cpu", "RK_DTYPE": "float32",
                "RK_CALIB": str(ROOT / f"data/sft/{m}.jsonl"), "RK_CALIB_N": "48"}
         if sh(["nice", "-n", "10", RKPY, "scripts/convert_e2b.py", src, out], f"{m}-rkllm", env=env) != 0:
             return False
-    return len(list(out.glob("*.rkllm"))) == 2
+    return all(list(out.glob(f"*_{p}.rkllm")) for p in NPU_PLATFORMS)
 
 
 # --- memory estimates (written on the cards) ----------------------------------------------------
@@ -307,6 +310,11 @@ def size_gb(p):
     return p.stat().st_size / 1e9
 
 
+# v0.1 ships the Flipper One's RK3576 only (user 2026-12-06). The RK3588 has no 4-bit weights (w4a16 refused by
+# rkllm-toolkit 1.3.1; w8a8 works) and every conversion takes hours, so RK3588 (w8a8) comes in a later release.
+NPU_PLATFORMS = ("RK3576",)
+
+
 def files_section(key, m):
     s = SPEC[m]
     cfg = json.loads((merged_dir(m) / "config.json").read_text()) if (merged_dir(m) / "config.json").exists() else None
@@ -322,8 +330,8 @@ def files_section(key, m):
             notes.append("RKLLM memory is an estimate (file + 16-bit KV cache + ~0.3 GB runtime), not yet measured "
                          "on a Flipper One. Runtime: RKLLM 1.3.1 (rkllm-runtime / rkllm_server), max context 16K.")
         else:
-            notes.append("NPU files (RKLLM w4a16 for the Flipper One's RK3576 and for RK3588 boards) are being "
-                         "converted and will be added to this repo soon.")
+            notes.append("NPU files (RKLLM w4a16 for the Flipper One's RK3576) are being converted and will be "
+                         "added to this repo soon.")
     for q, keys in s["gguf"].items():
         if key in keys:
             f = gguf_path(m, q)

@@ -70,7 +70,6 @@ def v01_status():
                 need.setdefault(build_cards.REPOS[k], []).append(f"{R.file_stem(k)}-{q}.gguf")
         for k in s.get("rkllm", []):
             need.setdefault(build_cards.REPOS[k], []).append("rkllm/*RK3576.rkllm")
-            need[build_cards.REPOS[k]].append("rkllm/*RK3588.rkllm")
         need.setdefault(f"flipper-one-assistant-{s['raw']}", []).append("*.safetensors")
     done = 0
     for repo, want in need.items():

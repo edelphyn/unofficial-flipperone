@@ -179,13 +179,29 @@ class TokenBudgetCollator:
 
 
 # --- Chunked loss (small GPUs) ----------------------------------------------------------------
+def cap_gpu_memory(reserve_gb=16):
+    """On an APU (Strix Halo: the GPU's memory is system RAM through GTT), keep this process reserve_gb under
+    the GPU's limit. Filling it froze the whole Z13 twice (2026-12-06: the desktop blocked on GPU memory
+    eviction); over the cap PyTorch raises out-of-memory in this job instead, which resumes from its
+    checkpoint. Only on ROCm; NVIDIA GPUs report out-of-memory without freezing the machine."""
+    if not torch.cuda.is_available() or not getattr(torch.version, "hip", None):
+        return None
+    total = torch.cuda.get_device_properties(0).total_memory
+    frac = max(0.1, (total - reserve_gb * 2**30) / total)
+    torch.cuda.set_per_process_memory_fraction(frac, 0)
+    print(f"[train] GPU memory capped at {frac * total / 2**30:.0f} of {total / 2**30:.0f} GiB "
+          f"({reserve_gb} GiB kept free for the desktop)", flush=True)
+    return frac * total
+
+
 def chunked_lm_loss(model, inputs, labels, num_items_in_batch=None, chunk=None, offload_after=None):
     """Causal-LM loss without materializing the full [tokens x vocab] logits: the output layer and cross
     entropy run on `chunk` positions at a time and are recomputed in the backward pass. Same math as
     transformers' ForCausalLMLoss (shift, fp32 cross entropy, sum / num_items_in_batch or mean); at 16K tokens
     the full logits alone are 4 GB (LFM2.5) / 8 GB (LFM3) in fp32, more than an 8 GB GPU has (laptop, 2026-12-05).
     Output-layer modules that scale their own logits (Dory's DoryLMHead) are handled because the layer itself
-    is called; Gemma's final logit soft-capping (cap * tanh(logits / cap)) is applied like the model does."""
+    is called; final logit soft-capping is applied like each model does it (Gemma: in bf16; Inkling: its own
+    module after the fp32 cast)."""
     from torch.utils.checkpoint import checkpoint
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     cfg = base.config.get_text_config()
@@ -198,9 +214,13 @@ def chunked_lm_loss(model, inputs, labels, num_items_in_batch=None, chunk=None, 
         h = base.model(**inputs).last_hidden_state
     shift = torch.nn.functional.pad(labels, (0, 1), value=-100)[..., 1:].to(h.device)
 
+    own_cap = getattr(base, "logit_softcap", None)  # Inkling: fp32 first, then its own soft-cap module
+
     def part(hc, lc):
         logits = base.lm_head(hc)
-        if cap:
+        if own_cap is not None:
+            logits = own_cap(logits.float())
+        elif cap:  # Gemma: soft-capping in the model dtype, as its forward does
             logits = torch.tanh(logits / cap) * cap
         logits = logits.float()
         return torch.nn.functional.cross_entropy(logits.view(-1, logits.size(-1)), lc.reshape(-1),
@@ -453,6 +473,8 @@ def main():
     ap.add_argument("--with-reasoning", action="store_true", help="inkling: train on teacher traces")
     ap.add_argument("--resume", action="store_true", help="(default) resume from latest checkpoint")
     ap.add_argument("--fresh", action="store_true", help="ignore existing checkpoints")
+    ap.add_argument("--gpu-reserve-gb", type=float, default=16,
+                    help="ROCm APUs: keep this much GPU memory free (a full GTT froze the machine)")
     ap.add_argument("--ckpt-minutes", type=int, default=30, help="also checkpoint this often")
     ap.add_argument("--battery-pct", type=int, default=25, help="stop if on battery at/below this")
     ap.add_argument("--battery-resume-pct", type=int, default=50,
@@ -484,6 +506,7 @@ def main():
         print(f"[train] {out} already finished (DONE); use --fresh to retrain")
         return
 
+    cap_gpu_memory(a.gpu_reserve_gb)
     tok = AutoTokenizer.from_pretrained(c["base"])
     if tok.pad_token_id is None:
         tok.pad_token = tok.eos_token

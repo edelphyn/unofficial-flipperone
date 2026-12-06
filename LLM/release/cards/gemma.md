@@ -10,7 +10,7 @@ for the Flipper One's 16 GB model: the **faster default option, on the NPU**. Th
 [Delphyn Mini Atlantic](https://huggingface.co/espressocheese/delphyn-mini-atlantic), which is smarter but slower. Hard requests escalate to [Delphyn Mini Arctic](https://huggingface.co/espressocheese/delphyn-mini-arctic) or [Delphyn Mini Antarctic](https://huggingface.co/espressocheese/delphyn-mini-antarctic) on the CPU.
 
 Planned files:
-- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One) and the RK3588 NPU (other boards).
+- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One).
 - GGUF for llama.cpp on the CPU:
   - The **8 GB Flipper One** gets the same fine-tune as a separate Q8_0 release, [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic).
   - The **4 GB Flipper One** gets it as a separate ~4-bit release,

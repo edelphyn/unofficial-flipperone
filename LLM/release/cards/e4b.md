@@ -13,7 +13,7 @@ One gets the same fine-tune as a separate CPU escalation release, [Delphyn Micro
 
 Planned files:
 - A GGUF (q4_0, starting from Google's quantization-aware checkpoint) for llama.cpp on the CPU (the same file as Delphyn Micro Arctic).
-- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One) and the RK3588 NPU (other boards).
+- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One).
 
 {common}
 

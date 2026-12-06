@@ -11,7 +11,7 @@ for the Flipper One's 4 GB model: **a default option on the NPU**, next to
 the NPU toolkit doesn't support it yet). Hard requests escalate to [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) or [Delphyn Nano Antarctic](https://huggingface.co/espressocheese/delphyn-nano-antarctic) on the CPU.
 
 Planned files:
-- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One) and the RK3588 NPU (other boards).
+- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One).
 - A GGUF for llama.cpp on the CPU.
 
 {common}

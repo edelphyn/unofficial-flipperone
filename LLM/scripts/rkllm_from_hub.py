@@ -6,7 +6,7 @@ RKLLM conversion needs >100 GB of RAM and the x86-only Rockchip toolkit, so it r
 Studio's Linux VM through Rosetta). For each model this script:
   1. downloads the merged full weights (flipper-one-assistant-<base> repo) and the published GGUF files
      from the Hub, into the same places release_v01.py would have made them;
-  2. runs release_v01's own RKLLM step (RK3576 for the Flipper One, RK3588 for other boards);
+  2. runs release_v01's own RKLLM step (RK3576, the Flipper One's NPU);
   3. runs release_v01's own upload step: the model cards are rebuilt with the NPU files listed, files that
      are already on the Hub are not uploaded again.
 

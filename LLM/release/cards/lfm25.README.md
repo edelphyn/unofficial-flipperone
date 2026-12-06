@@ -11,7 +11,7 @@ for the Flipper One's 4 GB model: **a default option on the NPU**, next to
 the NPU toolkit doesn't support it yet). Hard requests escalate to [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) or [Delphyn Nano Antarctic](https://huggingface.co/espressocheese/delphyn-nano-antarctic) on the CPU.
 
 Planned files:
-- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One) and the RK3588 NPU (other boards).
+- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One).
 - A GGUF for llama.cpp on the CPU.
 
 ## Status
@@ -32,8 +32,8 @@ A small family of local assistants for the [Flipper One](https://flipper.net/pag
 
 Only one model is loaded at a time: when the default calls `escalate`, the runtime swaps in the
 bigger model, which answers the user directly. Any tier can point `escalate` at another model
-instead. NPU builds (`rkllm/`) target the RK3576 in the Flipper One, with RK3588 builds for
-other boards. Every model also has a GGUF for llama.cpp on the CPU.
+instead. NPU builds (`rkllm/`) target the RK3576 in the Flipper One; RK3588 builds (8-bit, as that
+chip has no 4-bit weights) come in a later release. Every model also has a GGUF for llama.cpp on the CPU.
 
 All models share one tool set (shell and security tools, Wi-Fi/BLE scans, GPIO/UART/I2C/SPI/CAN,
 M.2 modules, a USB Flipper Zero, web search, an on-device knowledge base, and a generic
