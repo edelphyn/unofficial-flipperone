@@ -167,8 +167,10 @@ def ultra_entry(sched):
         "id": "ultra", "name": re.search(r"^# (.+)$", card, re.M).group(1), "tier": "Ultra (80 GB RAM)",
         "role": "escalation", "base": "Laguna S 2.1",
         "repo": f"{R.OWNER}/{build_cards.REPOS['ultra']}",
-        "file_regex": r"^Delphyn-Ultra-v(\d+(?:\.\d+)*)-[A-Za-z0-9_]+\.gguf$",
+        # one file or a split GGUF (the Hub's 50 GB file limit): the pattern matches part 1
+        "file_regex": r"^Delphyn-Ultra-v(\d+(?:\.\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\d{5})?\.gguf$",
         "quant": "4-bit", "engine": "llama.cpp",
+        "mem_overhead_gb": 8,  # 8K-context cache + compute buffers + OS, on top of the file (checked on the Mac)
         "planned": R.VERSION if "ultra" in json.loads(R.SCHEDULE.read_text()).get("order", []) else "later",
         "sampling": SAMPLING["ultra"], "template_kwargs": TEMPLATE_KWARGS["ultra"],
         "model_page": f"https://huggingface.co/{R.OWNER}/{build_cards.REPOS['ultra']}",

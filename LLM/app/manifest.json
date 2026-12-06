@@ -1092,9 +1092,10 @@
    "role": "escalation",
    "base": "Laguna S 2.1",
    "repo": "espressocheese/delphyn-ultra",
-   "file_regex": "^Delphyn-Ultra-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+\\.gguf$",
+   "file_regex": "^Delphyn-Ultra-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\\d{5})?\\.gguf$",
    "quant": "4-bit",
    "engine": "llama.cpp",
+   "mem_overhead_gb": 8,
    "planned": "v0.1",
    "sampling": {
     "temperature": 1.0,

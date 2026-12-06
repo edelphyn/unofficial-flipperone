@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 LC=tools/llama.cpp
-BIN=$(ls -d $LC/build-vulkan/bin $LC/build-cuda/bin $LC/build-cpu/bin 2>/dev/null | head -1)
+BIN=$(ls -d $LC/build-vulkan/bin $LC/build-cuda/bin $LC/build-metal/bin $LC/build-cpu/bin 2>/dev/null | head -1)
 box() { if command -v distrobox >/dev/null && distrobox list 2>/dev/null | grep -q " llmbuild "; then distrobox enter llmbuild -- "$@"; else "$@"; fi; }
 declare -A BASE=([lfm25]=models/lfm2.5-1.2b [lfm3]=models/lfm3-1.7b [gemma]=models/gemma-4-E2B-it [dory]=models/dory-1.0-4b [granite]=models/granite-4.2-8b [e4b]=models/gemma-4-E4B-it [gemma26]=models/gemma-4-26B-A4B-it [inkling]=models/inkling-2-mini)
 declare -A KW=([lfm3]='{"enable_thinking": false}' [dory]='{"enable_thinking": false}' [granite]='{"enable_thinking": false}' [ultra]='{"enable_thinking": false}')

@@ -487,6 +487,17 @@ def remote_file(entry):
             if mt and (best is None or vtuple(mt.group(1)) > vtuple(best["version"])):
                 best = {"file": s.rfilename, "version": "v" + mt.group(1), "size": s.size or 0,
                         "sha256": s.lfs.sha256 if s.lfs else None, "revision": info.sha}
+                # Split GGUF (files over the Hub's 50 GB limit): the pattern matches part 1; every part is
+                # downloaded and llama.cpp loads them all from part 1.
+                sp = re.match(r"^(.*)-00001-of-(\d{5})\.gguf$", s.rfilename)
+                if sp:
+                    names = [f"{sp.group(1)}-{i:05d}-of-{sp.group(2)}.gguf" for i in range(1, int(sp.group(2)) + 1)]
+                    by = {x.rfilename: x for x in info.siblings}
+                    if all(n in by for n in names):
+                        best["parts"] = names
+                        best["size"] = sum(by[n].size or 0 for n in names)
+                    else:
+                        best = None  # an upload in progress: not complete yet
     except Exception as e:  # noqa: BLE001
         best = {"error": str(e).splitlines()[0][:160]}
     _REMOTE[key] = best
@@ -534,10 +545,14 @@ def model_status(entry, st=None):
 def download_model(entry, rem):
     from huggingface_hub import hf_hub_download
     dest = model_path(entry, rem["file"])
-    if dest.exists() and rem.get("sha256") and sha256_of(dest) == rem["sha256"]:
+    if dest.exists() and rem.get("sha256") and sha256_of(dest) == rem["sha256"] and \
+            all(model_path(entry, n).exists() for n in rem.get("parts", [])):
         path = dest
     else:
-        say(f"Downloading {entry['name']}: {rem['file']} ({human(rem['size'])})")
+        say(f"Downloading {entry['name']}: {rem['file']} ({human(rem['size'])})"
+            + (f", in {len(rem['parts'])} parts" if rem.get("parts") else ""))
+        for n in rem.get("parts", [])[1:]:  # part 1 last, so a finished part 1 means a complete set
+            hf_hub_download(entry["repo"], n, local_dir=str(dest.parent))
         path = Path(hf_hub_download(entry["repo"], rem["file"], local_dir=str(dest.parent)))
     dr = entry.get("draft") or {}
     if dr.get("enabled"):
@@ -578,7 +593,10 @@ def model_table(st=None):
         if not usable(e):
             status = DORY_NYI
         warn = ""
-        if size and ram and size * 1.25 + 1.5e9 > ram:
+        # memory needed: file + context cache + runtime. Default margin for the small models; big models
+        # with small caches (Ultra: mostly sliding-window layers) give their own overhead in the manifest.
+        need = size + e["mem_overhead_gb"] * 1e9 if e.get("mem_overhead_gb") else size * 1.25 + 1.5e9
+        if size and ram and need > ram:
             warn = "needs more memory than this computer has"
         rows.append((i, e, status, size, warn))
     return rows

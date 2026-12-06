@@ -91,6 +91,9 @@ JOB_INFO = {  # one sentence per job, shown on the dashboard
     "phishgen": ("Writes phishing-check samples: real phishing emails, links and pages plus written legitimate "
                  "ones and harmless test attachments, each answer checked against the known verdict.",
                  ["data/gen_phish/phish.jsonl"]),
+    "release-ultra": ("Delphyn Ultra (Laguna S 2.1, 118B MoE) for the 80 GB Tiiny, on the Mac with MLX: waits until all 12 "
+                      "v0.1 models are out, then trains with a HARD 2-hour cap, merges, quantizes for 80 GB, evaluates "
+                      "against the base model and uploads.", ["runs/ultra-sft", "runs/eval"]),
     "release": ("v0.1 release: trains every Delphyn fine-tune one at a time (Gemma 4 E2B, LFM2.5, Granite 4.1 3B, "
                 "LFM3, Gemma 4 E4B, Dory, Gemma 4 26B A4B, Inkling 2 Mini), exports GGUF + RKLLM, writes the cards "
                 "and uploads to Hugging Face. Step markers in runs/release/, step logs in logs/release/.",
@@ -237,6 +240,17 @@ def job_progress(name, log):
             if ms:
                 return phase, (ms[-1] if isinstance(ms[-1], str) and "/" in ms[-1] else ""), {}
         return "starting", "", {}
+    if name == "release-ultra":  # Delphyn Ultra on the Mac: waiting for v0.1, then a 2-hour training cap
+        st = ROOT / "runs/ultra-sft/status.json"
+        if st.exists() and "[ultra-train]" in log[-3000:]:
+            d = json.loads(st.read_text())
+            return (d["phase"], f"step {d['step']}/{d['max_steps'] or '?'} · loss {fmt_num(d['loss']) if d.get('loss') else '—'}"
+                    f" · {d.get('minutes_used', 0):.0f}/{d.get('minutes_cap', 120):.0f} min of training", d)
+        stage = re.findall(r"\[ultra\] (.+)", log)
+        steps = re.findall(r"\[ultra-(\w+)\]", log[-3000:])
+        if stage and stage[-1].startswith("waiting for v0.1"):
+            return "waiting for v0.1", stage[-1].removeprefix("waiting for v0.1: ")[:120], {}
+        return (steps[-1] if steps else "starting"), (stage[-1][:120] if stage else ""), {}
     run = (name[6:] + "-sft" if name.startswith("train-") else
            name[8:] + "-sft" if name.startswith("release-") else name)
     st = ROOT / f"runs/{run}/status.json"
@@ -566,8 +580,7 @@ MACHINES_FILE = ROOT / "scripts/remote/machines.json"
 SSH_CONFIG = ROOT / "scripts/remote/ssh_config"
 _REMOTE = {}  # machine -> (time, rows or error)
 # times on remote job rows are shown in this machine's time zone
-LOCAL_TZ = (subprocess.run(["timedatectl", "show", "-p", "Timezone", "--value"], capture_output=True, text=True)
-            .stdout.strip() or "UTC")
+LOCAL_TZ = sh("timedatectl", "show", "-p", "Timezone", "--value").strip() or "UTC"  # "" where there is none (macOS)
 
 
 def machines():

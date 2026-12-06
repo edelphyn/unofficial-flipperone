@@ -69,7 +69,7 @@ def verify(base, adapters, out):
         res[name] = []
         for p in prompts:
             ids = mx.array(tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True,
-                                                   enable_thinking=False))[None]
+                                                   enable_thinking=False))[None] % model.args.vocab_size  # no-op for Laguna S; small test models
             lg = model(ids).astype(mx.float32)[0]
             mx.eval(lg)
             res[name].append(lg)
