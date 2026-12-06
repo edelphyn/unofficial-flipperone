@@ -584,17 +584,20 @@ def collect():
 # copy of this script for its job list over SSH (--jobs-json) and mirrors its job logs and training metrics
 # into remote/<machine>/ for the job pages.
 MACHINES_FILE = ROOT / "scripts/remote/machines.json"
-SSH_CONFIG = ROOT / "scripts/remote/ssh_config"
+sys.path.insert(0, str(ROOT / "scripts"))
+import mesh as MESH  # noqa: E402
+SSH_CONFIG = MESH.ssh_config()
 _REMOTE = {}  # machine -> (time, rows or error)
 # times on remote job rows are shown in this machine's time zone
 LOCAL_TZ = sh("timedatectl", "show", "-p", "Timezone", "--value").strip() or "UTC"  # "" where there is none (macOS)
 
 
 def machines():
+    """This machine as "local", the others under "remote" (scripts/mesh.py: the same names everywhere)."""
     try:
-        return json.loads(MACHINES_FILE.read_text())
-    except (OSError, ValueError):
-        return {"local": "this machine", "remote": {}}
+        return MESH.view()
+    except (OSError, ValueError, KeyError):
+        return {"self": "local", "local": "this machine", "remote": {}}
 
 
 def remote_jobs(name, cfg, refresh=False):
@@ -783,7 +786,8 @@ def cluster_html(mlabel):
             f'<table><tr><th>job</th><th>planned on</th><th>start</th><th>finish</th><th>after</th><th></th></tr>{prow}</table>'
             + (f'<p class="muted">finished: ' + ", ".join(f'{e(t["id"])} ({e(t["state"])})' for t in done) + '</p>' if done else "")
             + f'<p class="muted" style="margin:6px 0 0">Planned jobs move freely until they start; a running job stays '
-              f'on its machine. Plan updated {e(st.get("updated", ""))}.</p>')
+              f'on its machine unless that machine dies (then it resumes elsewhere from its newest copied checkpoint). '
+              f'Plan updated {e(st.get("updated", ""))} by {e(mlabel.get(st.get("leader"), st.get("leader") or "?"))}.</p>')
 
 
 def render(s):
@@ -814,7 +818,7 @@ def render(s):
             return f'/job/{e(r["job"])}' if m == "local" else f'/job/{e(m)}/{e(r["job"])}'
 
         mcfg = machines()
-        mlabel = {"local": mcfg.get("local", "this machine"),
+        mlabel = {"local": mcfg.get("local", "this machine"), mcfg.get("self", "local"): mcfg.get("local", "this machine"),
                   **{k: v.get("label", k) for k, v in mcfg.get("remote", {}).items()}}
         morder = ["local"] + list(mcfg.get("remote", {}))
 
@@ -1513,6 +1517,17 @@ def render_page(title, body, back=False):
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         time.tzset()  # pick up system timezone changes without a restart
+        if self.path.startswith("/heartbeat"):  # for the other cluster managers (scripts/mesh.py)
+            try:
+                body = (ROOT / "runs/cluster/heartbeat.json").read_bytes()
+            except OSError:
+                body = b"{}"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         s = collect()
         if self.path.startswith("/models"):
             body, ctype = render_models().encode(), "text/html; charset=utf-8"
@@ -1542,6 +1557,8 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8099)
+    ap.add_argument("--bind", default="127.0.0.1",
+                    help="comma-separated addresses to serve on; 'tailnet' = this machine's tailnet address")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--jobs-json", action="store_true", help="print this machine's job list (for another dashboard)")
     a = ap.parse_args()
@@ -1553,7 +1570,18 @@ def main():
         return
     threading.Thread(target=sampler, daemon=True).start()
     threading.Thread(target=mirror_loop, daemon=True).start()
-    ThreadingHTTPServer(("127.0.0.1", a.port), Handler).serve_forever()
+    addrs = []
+    for b in a.bind.split(","):
+        if b == "tailnet":
+            ip = sh("tailscale", "ip", "-4").strip().splitlines()
+            if ip:
+                addrs.append(ip[0])
+        elif b:
+            addrs.append(b)
+    servers = [ThreadingHTTPServer((h, a.port), Handler) for h in dict.fromkeys(addrs or ["127.0.0.1"])]
+    for srv in servers[1:]:
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    servers[0].serve_forever()
 
 
 if __name__ == "__main__":

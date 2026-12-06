@@ -79,7 +79,7 @@ BUDGET = {
           # Its examples stop at 8192 tokens, so offload from 2048 and 1024-position feed-forward chunks: at the 16 GiB-
           # reserve cap (89 of 105 GiB) a backward still asked for 5.6 GiB more at 4096 / 8192 (2026-12-06 07:41)
           # 15-minute checkpoints so an out-of-memory restart (train_sft's automatic step-down) loses little
-          "inkling": (0.25, ["--chunked-loss", "--offload-after", "2048", "--ff-chunk", "1024", "--ckpt-minutes", "15"])}
+          "inkling": (0.25, ["--chunked-loss", "--attn-chunk", "1024", "--ff-chunk", "1024", "--ckpt-minutes", "15"])}
 # Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
 # terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
 INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"

@@ -233,6 +233,39 @@ def chunked_lm_loss(model, inputs, labels, num_items_in_batch=None, chunk=None, 
     return total / (num_items_in_batch.to(total.device) if torch.is_tensor(num_items_in_batch) else num_items_in_batch)
 
 
+def chunk_attention(model_module, chunk=1024):
+    """Training-only memory fix for models whose attention must run "eager" (Inkling: per-token sinks and a
+    learned position bias rule out the fused kernels). Eager attention keeps the full queries x keys score
+    table (plus fp32 softmax copies) for every head: several GB per layer at 8K tokens. Each query's
+    softmax only involves its own row, so computing the queries in slices gives the same result; each
+    slice is recomputed in the backward pass, so only one slice's tables exist at a time. The model,
+    its weights and its export are unchanged. Returns the number of patched modules (0 or 1)."""
+    orig = getattr(model_module, "eager_attention_forward", None)
+    if orig is None or getattr(orig, "_chunked", False):
+        return 0
+    from torch.utils.checkpoint import checkpoint
+
+    def forward(module, query, key, value, attention_mask, scaling, dropout=0.0, position_bias=None,
+                sinks=None, **kwargs):
+        n = query.shape[2]
+        if n <= chunk or not torch.is_grad_enabled():
+            return orig(module, query, key, value, attention_mask, scaling, dropout=dropout,
+                        position_bias=position_bias, sinks=sinks, **kwargs)
+
+        def piece(q, m, pb, sk):
+            return orig(module, q, key, value, m, scaling, dropout=dropout, position_bias=pb, sinks=sk,
+                        **kwargs)[0]
+        outs = []
+        for s in range(0, n, chunk):
+            cut = lambda t: t[:, :, s:s + chunk] if t is not None and t.dim() == 4 and t.shape[2] == n else t  # noqa: E731
+            outs.append(checkpoint(piece, query[:, :, s:s + chunk], cut(attention_mask), cut(position_bias),
+                                   cut(sinks), use_reentrant=False))
+        return torch.cat(outs, dim=1), None  # outputs are [batch, queries, heads, dim]
+    forward._chunked = True
+    model_module.eager_attention_forward = forward
+    return 1
+
+
 def chunk_feed_forward(model, chunk=4096):
     """Run each layer's feed-forward block (position-wise, so the math is unchanged) on `chunk` positions at a
     time, each recomputed in backward: its wide intermediate activations then exist for one chunk at a time
@@ -487,6 +520,8 @@ def main():
     ap.add_argument("--chunked-loss", action="store_true",
                     help="compute the loss and feed-forward blocks in chunks (same math, far less GPU memory at long "
                          "lengths; any causal LM with a plain or self-scaling output layer, Gemma soft-capping included)")
+    ap.add_argument("--attn-chunk", type=int, default=0,
+                    help="with --chunked-loss: run eager attention in slices of this many queries (0: off)")
     ap.add_argument("--ff-chunk", type=int, default=4096,
                     help="with --chunked-loss: positions per feed-forward chunk (smaller = less GPU memory, same math)")
     ap.add_argument("--offload-after", type=int, default=None,
@@ -581,13 +616,18 @@ def main():
     level = int(oom_file.read_text()) if oom_file.exists() else 0
     if level and a.chunked_loss:
         a.ff_chunk = max(128, a.ff_chunk >> min(level, 3))
-        if level >= 2:
+        # big shared-memory GPUs (APU / GB10): "offloading" stays in the same RAM, outside the GPU cap, and
+        # can fill it (Inkling on the Z13 went into swap at 0 GB free); smaller chunks only there
+        if level >= 2 and gpu_gb < 64:
             a.offload_after = min(a.offload_after or 8192, 1024 if level == 2 else 512)
         print(f"[train] out-of-memory step-down level {level}: feed-forward chunks of {a.ff_chunk}, "
               f"offload from {a.offload_after} tokens", flush=True)
     ChunkedLossTrainer.offload_after = a.offload_after
     if a.chunked_loss:
         print(f"[train] chunked loss; feed-forward chunked in {chunk_feed_forward(model, chunk=a.ff_chunk)} layers", flush=True)
+        if a.attn_chunk:
+            if chunk_attention(sys.modules[type(model.get_base_model()).__module__], a.attn_chunk):
+                print(f"[train] eager attention computed in slices of {a.attn_chunk} queries", flush=True)
     trainer = (ChunkedLossTrainer if a.chunked_loss else Trainer)(model=model, args=args, train_dataset=train_set, eval_dataset=eval_set,
                       data_collator=TokenBudgetCollator(tok.pad_token_id),
                       callbacks=[Resilience(out, a.ckpt_minutes, a.battery_pct)]

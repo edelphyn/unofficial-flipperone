@@ -7,7 +7,8 @@ Every minute each machine (this one and scripts/remote/machines.json) reports it
                           tasks; logs/memlog.tsv: RAM / GPU memory just before), with a likely cause;
   * no answer for 5 min -> incident "unreachable" (once), then "back" when it answers again.
 Incidents go to runs/cluster/incidents.jsonl (the dashboard shows them) and to a desktop notification here.
-The jobs themselves come back by scripts/jobctl.sh boot (flipper-boot at every boot).
+The jobs themselves come back by scripts/jobctl.sh boot (flipper-boot at every boot). Runs on every cluster
+manager (scripts/mesh.py); only the current leader watches and alerts.
 
   envs/train/bin/python scripts/watchdog.py [--once]
 """
@@ -65,11 +66,12 @@ def log(msg):
 
 
 def notify(title, body):
+    """Desktop notification here + e-mail to the phone (scripts/notify.py)."""
     try:
-        subprocess.run(["notify-send", "-a", "Flipper One LLM", "-u", "critical", title, body],
-                       timeout=10, capture_output=True)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        import notify as N
+        N.send(title, body)
+    except Exception as e:  # noqa: BLE001 (an alert must never stop the watching)
+        log(f"alert not sent: {type(e).__name__}: {e}")
 
 
 def evidence(node, kind):
@@ -165,6 +167,14 @@ def main():
         state = {}
     while True:
         try:
+            hb = json.loads((ROOT / "runs/cluster/heartbeat.json").read_text()) if (ROOT / "runs/cluster/heartbeat.json").exists() else {}
+            if hb.get("role") != "leader" and not a.once:  # every manager runs this; only the leader watches
+                time.sleep(60)
+                try:  # the leader's copy of what it saw, so a takeover starts from it
+                    state = json.loads(STATE.read_text())
+                except (OSError, ValueError):
+                    pass
+                continue
             cycle(state)
         except Exception as e:  # noqa: BLE001 (keep watching)
             log(f"cycle failed: {type(e).__name__}: {e}")

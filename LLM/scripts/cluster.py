@@ -23,43 +23,36 @@ Writes runs/cluster/state.json for the dashboard's cluster view.
 import argparse
 import json
 import shlex
+import os
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 QUEUE = ROOT / "release/queue.json"
-MACHINES = ROOT / "scripts/remote/machines.json"
-SSH_CONFIG = ROOT / "scripts/remote/ssh_config"
 STATE = ROOT / "runs/cluster/state.json"
 DOWNLOAD_H = 0.5  # planning allowance for a model download
+FAILOVER_S = 20 * 60  # a running job's machine unreachable this long: the job moves elsewhere
 
 
 def log(msg):
     print(f"[cluster {time.strftime('%a %H:%M')}] {msg}", flush=True)
 
 
-# --- nodes ------------------------------------------------------------------------------------
-def nodes():
-    m = json.loads(MACHINES.read_text())
-    caps = m.get("caps", {})
-    out = {"local": {"label": m.get("local", "this machine"), "ssh": None, "root": str(ROOT), **caps.get("local", {})}}
-    for name, cfg in m.get("remote", {}).items():
-        out[name] = {"label": cfg.get("label", name), "ssh": cfg["ssh_host"], "root": cfg["root"], **caps.get(name, {})}
-    return out
-
-
-def run_on(node, cmd, timeout=120):
-    """Run a shell command in the project folder of a node; (exit code, output)."""
+def alert(subject, body):
+    """E-mail to the phone + desktop notification (scripts/notify.py); never fails the cycle."""
     try:
-        if node["ssh"] is None:
-            p = subprocess.run(["bash", "-c", cmd], cwd=ROOT, capture_output=True, text=True, timeout=timeout)
-        else:
-            p = subprocess.run(["ssh", "-F", str(SSH_CONFIG), "-o", "ConnectTimeout=15", node["ssh"],
-                                f"cd {node['root']} && {cmd}"], capture_output=True, text=True, timeout=timeout)
-        return p.returncode, p.stdout + p.stderr
-    except subprocess.TimeoutExpired:
-        return 124, "timeout"
+        import notify
+        notify.send(subject, body)
+    except Exception as e:  # noqa: BLE001
+        log(f"alert not sent: {type(e).__name__}: {e}")
+
+
+# --- nodes (scripts/mesh.py: one name per machine, the same everywhere) --------------------------------
+import mesh  # noqa: E402
+from mesh import nodes, run_on  # noqa: E402,F401
 
 
 def job_active(node, job):
@@ -99,17 +92,76 @@ def has_paths(node, paths):
 
 
 def sync_to(node, files):
-    if node["ssh"] is None or not files:
-        return True
-    p = subprocess.run(["rsync", "-az", "--relative", "-e", f"ssh -F {SSH_CONFIG}", *files,
-                        f"{node['ssh']}:{node['root']}/"], cwd=ROOT, capture_output=True, text=True, timeout=3600)
-    return p.returncode == 0
+    return mesh.push(node, files)
+
+
+# --- checkpoint copies: a long job's progress survives its machine -----------------------------------
+CKPT = ROOT / "runs/cluster/checkpoints.json"  # job -> newest checkpoint copied off its machine
+_ckpt_busy = threading.Lock()
+NEWEST_DONE = ("python3 -c \"import glob,os,re,sys,time; d=sys.argv[1]; "
+               "c=[x for x in glob.glob(d+'/checkpoint-*') if os.path.exists(x+'/trainer_state.json') "
+               "and time.time()-max(os.path.getmtime(os.path.join(r,f)) for r,_,fs in os.walk(x) for f in fs)>60]; "
+               "c.sort(key=lambda x:int(re.sub(r'\\D','',os.path.basename(x)) or 0)); print(os.path.basename(c[-1]) if c else '')\" ")
+PRUNE = ("python3 -c \"import glob,os,re,shutil,sys; c=sorted([x for x in glob.glob(sys.argv[1]+'/checkpoint-*') if os.path.exists(x+'/trainer_state.json')], "
+         "key=lambda x:int(re.sub(r'\\D','',x.rsplit('/',1)[-1]) or 0)); [shutil.rmtree(x) for x in c[:-2]]\" ")
+
+
+def ckpt_files(t):
+    """The files that carry a job's progress to a new machine (only a checkpoint copied for this job)."""
+    try:
+        name = json.loads(CKPT.read_text()).get(t["id"])
+    except (OSError, ValueError):
+        name = None
+    rd = t.get("run_dir")
+    if not (name and rd and (ROOT / rd / name).is_dir()):
+        return []
+    return [f"{rd}/{name}"] + [f"{rd}/{f}" for f in ("status.json", "metrics.jsonl") if (ROOT / rd / f).exists()]
+
+
+def copy_checkpoints(tasks, ns):
+    """Leader, in the background: the newest finished checkpoint of every running training job goes to
+    this machine and to the first two other managers' machines (old copies there pruned to the last 2)."""
+    if not _ckpt_busy.acquire(blocking=False):
+        return
+    try:
+        try:
+            done = json.loads(CKPT.read_text())
+        except (OSError, ValueError):
+            done = {}
+        for t in tasks:
+            rd, n = t.get("run_dir"), t.get("node")
+            if t.get("state") != "running" or not rd or n not in ns:
+                continue
+            rc, out = run_on(ns[n], NEWEST_DONE + shlex.quote(rd), timeout=60)
+            newest = out.strip().splitlines()[-1] if rc == 0 and out.strip() else ""
+            if not newest.startswith("checkpoint-") or newest == done.get(t["id"]):
+                continue
+            files = [f"{rd}/{newest}", f"{rd}/status.json", f"{rd}/metrics.jsonl"]
+            if not mesh.pull(ns[n], files, timeout=3600):
+                log(f"checkpoint copy: {t['id']} {newest} from {n} failed; retrying next cycle")
+                continue
+            keepers = [m for m in mesh.managers() if m != n][:2]
+            for k in keepers:
+                if ns[k]["ssh"] is not None:
+                    mesh.push(ns[k], files, timeout=3600)
+                run_on(ns[k], PRUNE + shlex.quote(rd), timeout=120)
+            if ns[n]["ssh"] is not None and mesh.me() not in keepers:
+                run_on({"ssh": None}, PRUNE + shlex.quote(rd))
+            done[t["id"]] = newest
+            CKPT.write_text(json.dumps(done, indent=1))
+            log(f"checkpoint copy: {t['id']} {newest} from {n} -> {', '.join(keepers)}")
+    except Exception as e:  # noqa: BLE001
+        log(f"checkpoint copy failed: {type(e).__name__}: {e}")
+    finally:
+        _ckpt_busy.release()
 
 
 # --- planning ---------------------------------------------------------------------------------
 def eligible(task, name, node):
     need = task.get("needs", {})
     if task.get("pin") and task["pin"] != name:
+        return False
+    if name in task.get("avoid", []):  # its machine died while running it (it resumes elsewhere)
         return False
     if need.get("accel") and node.get("accel") not in need["accel"]:
         return False
@@ -229,7 +281,21 @@ def cycle(dry=False):
         act = job_active(node, t["id"])
         if act is None:
             node["_unreachable"] = True
+            down = q.setdefault("down", {}).setdefault(t["node"], now)
+            if t in q["tasks"] and now - down > FAILOVER_S and not dry and mesh.confirm_down(t["node"], ns):
+                # its machine is gone: run it elsewhere from the newest copied checkpoint
+                log(f"{t['id']}: {t['node']} unreachable for {(now - down) / 60:.0f} min; moving it")
+                alert(f"{t['id']} moved: {node['label'].split(' (')[0]} is not answering",
+                      f"{t['node']} has not answered for {(now - down) / 60:.0f} min. {t['id']} goes back in the "
+                      f"queue and resumes on another machine from its newest copied checkpoint "
+                      f"({t.get('ckpt_copied') or 'none copied: it starts over'}).")
+                t.setdefault("avoid", []).append(t["node"])
+                t["orphan"] = t["node"]
+                t["state"] = "pending"
+                for k in ("node", "log_offset", "started", "started_ts", "progress", "remaining_h"):
+                    t.pop(k, None)
             continue
+        q.setdefault("down", {}).pop(t["node"], None)
         if act:
             if t in q["tasks"]:
                 t["remaining_h"] = round(remaining_h(t, node), 2)
@@ -242,6 +308,21 @@ def cycle(dry=False):
         t["state"] = "done" if done else "stopped"
         t["ended"] = time.strftime("%Y-%m-%d %H:%M")
         log(f"{t['id']} on {t['node']}: {t['state']}" + ("" if done else f" (last: {tail.strip().splitlines()[-1][:120] if tail.strip() else '-'})"))
+        if not dry and not (done and t["id"].startswith("download-")):  # phone alert (downloads: failures only)
+            last = tail.strip().splitlines()[-1][:300] if tail.strip() else "-"
+            alert(f"{t['id']} {'finished' if done else 'STOPPED'} on {node['label'].split(' (')[0]}",
+                  f"{t['id']} on {node['label']}: {'done' if done else 'stopped without finishing'}.\nLast log line: {last}")
+    # 1b. a job moved away from a machine that died: stop the old copy when that machine is back
+    for t in q["tasks"]:
+        o = t.get("orphan")
+        if not o or dry:
+            continue
+        rc, _ = run_on(ns[o], f"scripts/jobctl.sh stop {shlex.quote(t['id'])} >/dev/null 2>&1; true", timeout=60)
+        if rc == 0:
+            log(f"{t['id']}: {o} is back; its old copy there is stopped")
+            alert(f"{ns[o]['label'].split(' (')[0]} is back",
+                  f"The old copy of {t['id']} on {o} was stopped (the job continues where it was moved).")
+            t.pop("orphan")
     # 2. which planned nodes already have the models a job needs
     pl = plan(q, ns, now)
     for t in q["tasks"]:
@@ -285,7 +366,8 @@ def cycle(dry=False):
         log(f"start {t['id']} on {n} (planned finish {t['plan']['finish']})")
         if dry:
             continue
-        if not sync_to(node, t.get("sync", [])):
+        extra = ckpt_files(t) if node["ssh"] is not None else []
+        if not sync_to(node, t.get("sync", []) + extra):
             log(f"{t['id']}: copying its files to {n} failed; retrying next cycle")
             continue
         off = log_size(node, t["id"])
@@ -301,7 +383,7 @@ def cycle(dry=False):
         QUEUE.write_text(json.dumps(q, indent=1))
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({
-        "updated": q["updated"],
+        "updated": q["updated"], "leader": mesh.me(), "epoch": q.get("epoch", 0),
         "nodes": {n: {k: v for k, v in d.items() if k not in ("ssh", "root", "_has")} for n, d in ns.items()},
         "tasks": q["tasks"], "downloads": q["downloads"][-20:]}, indent=1))
 
@@ -312,14 +394,59 @@ def main():
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--every", type=int, default=60)
     a = ap.parse_args()
+    if a.once or a.dry_run:
+        cycle(dry=a.dry_run)
+        return
+    me, role, n = mesh.me(), None, 0
+    code_mtime = Path(__file__).stat().st_mtime
+    hb = {"role": "starting", "epoch": 0}
+
+    def beat():  # every 30 s, so a long cycle never looks like a dead manager
+        while True:
+            try:
+                mesh.write_heartbeat(hb["role"], hb["epoch"])
+            except OSError:
+                pass
+            time.sleep(30)
+    threading.Thread(target=beat, daemon=True).start()
     while True:
         try:
-            cycle(dry=a.dry_run)
+            new_role, other = mesh.decide(role)
+            q = json.loads(QUEUE.read_text())
+            if new_role == "leader" and role != "leader":
+                ns = nodes()
+                best = mesh.newest_queue(ns)
+                if best and best[2] != me and best[:2] > (q.get("epoch", 0), q.get("updated", "")):
+                    log(f"taking the newest queue from {best[2]} (epoch {best[0]})")
+                    mesh.pull(ns[best[2]], [f for f in mesh.SHARED if f != "runs/cluster/state.json"] + ["runs/cluster/checkpoints.json"])
+                    q = json.loads(QUEUE.read_text())
+                q["epoch"] = max(q.get("epoch", 0), best[0] if best else 0) + 1
+                QUEUE.write_text(json.dumps(q, indent=1))
+                log(f"leading the cluster (epoch {q['epoch']})")
+                if me != mesh.managers()[0]:
+                    alert(f"{me} is now managing the cluster",
+                          f"The managers above it ({', '.join(mesh.managers()[:mesh.managers().index(me)])}) are not "
+                          "answering. Jobs continue; jobs on a machine that stays unreachable for 20 min move elsewhere.")
+            elif new_role != role:
+                log(f"{new_role}" + (f" ({other} {'leads' if new_role == 'follower' else 'leads below: waiting one cycle for it to step down'})" if other else ""))
+            role = new_role
+            hb.update(role=role, epoch=q.get("epoch", 0))
+            mesh.write_heartbeat(role, q.get("epoch", 0))
+            if role == "leader":
+                cycle()
+                ns = nodes()
+                q = json.loads(QUEUE.read_text())
+                threading.Thread(target=copy_checkpoints, args=(q["tasks"], ns), daemon=True).start()
+                bad = mesh.replicate(ns, code=(n % 10 == 0))
+                if bad and n % 10 == 0:
+                    log(f"copy of the cluster files did not reach: {', '.join(bad)}")
+                n += 1
         except Exception as e:  # noqa: BLE001 (keep scheduling; the next cycle retries)
             log(f"cycle failed: {type(e).__name__}: {e}")
-        if a.once or a.dry_run:
-            return
         time.sleep(a.every)
+        if Path(__file__).stat().st_mtime != code_mtime:  # new code arrived (the leader copies it): reload
+            log("code changed; restarting")
+            os.execv(sys.executable, [sys.executable, *sys.argv])
 
 
 if __name__ == "__main__":
