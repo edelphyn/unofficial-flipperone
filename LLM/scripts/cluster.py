@@ -56,9 +56,10 @@ from mesh import nodes, run_on  # noqa: E402,F401
 
 
 def job_active(node, job):
-    rc, out = run_on(node, f"scripts/jobctl.sh status {shlex.quote(job)} 2>/dev/null | head -1")
-    if rc == 124:
-        return None  # unreachable: unknown
+    rc, out = run_on(node, f"scripts/jobctl.sh status {shlex.quote(job)} 2>/dev/null | head -1; echo __answered__")
+    if rc in (124, 255) or "__answered__" not in out:
+        return None  # unreachable (timeout, or SSH refused / failed): unknown, NOT stopped
+    out = out.replace("__answered__", "")
     line = out.strip().splitlines()[0] if out.strip() else ""
     return any(w in line for w in (": active", ": activating", ": running", ": reloading"))
 
