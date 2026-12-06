@@ -301,9 +301,14 @@ def cycle(dry=False):
             if t in q["tasks"]:
                 t["remaining_h"] = round(remaining_h(t, node), 2)
             continue
-        rc_w, _ = run_on(node, f"test -f logs/jobs/{shlex.quote(t['id'])}.wanted")
-        if rc_w == 0:  # still wanted: it is between a restart and its next start (or comes back at boot)
+        j = shlex.quote(t["id"])
+        # still wanted: between a retry and its next start (jobwrap retries within 90 s) or coming back at
+        # boot. A mark whose log hasn't moved for 20 min is a leftover (an older wrapper that didn't clear
+        # it): Dory sat "running" 2 h after it ended that way (2026-12-06).
+        rc_w, _ = run_on(node, f"test -f logs/jobs/{j}.wanted && test -n \"$(find logs/jobs/{j}.log -mmin -20 2>/dev/null)\"")
+        if rc_w == 0:
             continue
+        run_on(node, f"rm -f logs/jobs/{j}.wanted")
         tail = log_after(node, t["id"], t.get("log_offset", 0))
         done = any(l.startswith(t.get("done_marker", "done ")) for l in tail.splitlines()[-3:])
         t["state"] = "done" if done else "stopped"

@@ -39,4 +39,6 @@ AutoTokenizer.from_pretrained(base).save_pretrained(a.dst)
 for extra in ("chat_template.jinja", "processor_config.json", "preprocessor_config.json", "generation_config.json"):
     if (base / extra).exists():
         shutil.copy(base / extra, Path(a.dst) / extra)
+import dory_layout  # noqa: E402  (Dory: back to the checkpoint's two-block layout; other models: no-op)
+dory_layout.convert(a.dst)
 print("merged ->", a.dst)
