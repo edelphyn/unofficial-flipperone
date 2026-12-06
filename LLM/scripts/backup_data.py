@@ -60,7 +60,7 @@ def backup(api):
                                       "lab/debian/**", "lab/targets/**", "docs/**", "release/cards/**",
                                       "data/ref/flipper_zero_formats.md", "data/ref/flipper_zero_cli.md",
                                       "runs/eval/*/report.json", "runs/quant/results.json"],
-                      ignore_patterns=["**/__pycache__/**", "**/*.pyc"],
+                      ignore_patterns=["**/__pycache__/**", "**/*.pyc", "scripts/remote/**"],  # remote: private machine settings
                       delete_patterns=["**"],  # files deleted locally go from the snapshot too
                       commit_message=f"code snapshot {time.strftime('%Y-%m-%d %H:%M')}")
     n = sum(1 for _ in (ROOT / "data/gen").glob("*.jsonl"))

@@ -175,11 +175,12 @@ def chunked_lm_loss(model, inputs, labels, num_items_in_batch=None, chunk=None, 
     entropy run on `chunk` positions at a time and are recomputed in the backward pass. Same math as
     transformers' ForCausalLMLoss (shift, fp32 cross entropy, sum / num_items_in_batch or mean); at 16K tokens
     the full logits alone are 4 GB (LFM2.5) / 8 GB (LFM3) in fp32, more than an 8 GB GPU has (laptop, 2026-12-05).
-    Only for models without logit soft-capping or scaling (the LFMs)."""
+    Output-layer modules that scale their own logits (Dory's DoryLMHead) are handled because the layer itself
+    is called; Gemma's final logit soft-capping (cap * tanh(logits / cap)) is applied like the model does."""
     from torch.utils.checkpoint import checkpoint
     base = model.get_base_model() if hasattr(model, "get_base_model") else model
     cfg = base.config.get_text_config()
-    assert not getattr(cfg, "final_logit_softcapping", None), "chunked loss: soft-capped logits not supported"
+    cap = getattr(cfg, "final_logit_softcapping", None)
     chunk = chunk or max(128, (32 << 20) // cfg.vocab_size)  # ~32M logits per chunk (128 MB in fp32)
     import contextlib
     long = offload_after is not None and inputs["input_ids"].size(1) > offload_after
@@ -189,7 +190,10 @@ def chunked_lm_loss(model, inputs, labels, num_items_in_batch=None, chunk=None, 
     shift = torch.nn.functional.pad(labels, (0, 1), value=-100)[..., 1:].to(h.device)
 
     def part(hc, lc):
-        logits = base.lm_head(hc).float()
+        logits = base.lm_head(hc)
+        if cap:
+            logits = torch.tanh(logits / cap) * cap
+        logits = logits.float()
         return torch.nn.functional.cross_entropy(logits.view(-1, logits.size(-1)), lc.reshape(-1),
                                                  ignore_index=-100, reduction="sum")
 
@@ -410,7 +414,7 @@ def main():
     ap.add_argument("--eval-n", type=int, default=60, help="held-out examples for eval loss")
     ap.add_argument("--chunked-loss", action="store_true",
                     help="compute the loss and feed-forward blocks in chunks (same math, far less GPU memory at long "
-                         "lengths; LFM only)")
+                         "lengths; any causal LM with a plain or self-scaling output layer, Gemma soft-capping included)")
     ap.add_argument("--offload-after", type=int, default=None,
                     help="with --chunked-loss: sequences longer than this keep backward tensors in system RAM")
     ap.add_argument("--max-hours", type=float, default=None,

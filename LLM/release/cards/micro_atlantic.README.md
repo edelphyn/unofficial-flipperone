@@ -10,9 +10,17 @@ Delphyn Micro Atlantic is a Flipper One Assistant model: a fine-tune of
 **a default option on the CPU**, next to [Delphyn Micro Pacific](https://huggingface.co/espressocheese/delphyn-micro-pacific) on the NPU. Hard requests escalate to [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) or
 [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) on the CPU.
 
-Planned file: a Q8_0 GGUF for llama.cpp (measured peak 5.38 GB at 32K context). Gemma 4 E2B can't
-use the NPU on the 8 GB model: the NPU toolkit keeps its per-layer embedding tables at 16-bit,
-which makes a 7.3 GB file.
+## Files (v0.1, very early release)
+
+**v0.1 is a very early release:** trained on the current Flipper One tool data, but not yet evaluated. Expect rough edges. Coding, ROS and FlipCTL skills come in the next version.
+
+| File | Format | Size | Memory in use (est.) |
+|---|---|---|---|
+| `Delphyn-Micro-Atlantic-v0.1-Q8_0.gguf` | GGUF Q8_0, llama.cpp on the CPU | 4.95 GB | ~5.4 GB at 4K context, ~5.4 GB at 16K |
+
+- GGUF memory is an estimate (file + 16-bit KV cache + ~0.4 GB), with llama.cpp's default f16 KV cache; quantizing the KV cache (`--cache-type-k q8_0`) lowers it.
+
+License files: `LICENSE` (CC BY-NC 4.0, our changes) and `UPSTREAM-LICENSE` (Gemma 4 E2B's own license).
 
 It is the same fine-tune as [Delphyn Mini Pacific](https://huggingface.co/espressocheese/delphyn-mini-pacific), which the 16 GB Flipper One runs on the NPU,
 and [Delphyn Nano Arctic](https://huggingface.co/espressocheese/delphyn-nano-arctic) on the 4 GB model.

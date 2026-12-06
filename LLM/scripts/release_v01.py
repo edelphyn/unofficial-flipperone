@@ -65,7 +65,14 @@ ORDER = ["gemma", "lfm25", "lfm3", "dory", "inkling"]
 LATER = ["granite", "e4b", "gemma26"]
 # Per-model training budget: (sample fraction, extra train_sft args). Inkling (50 GB MoE): a short run.
 # Inkling only (user 2026-12-05): time-boxed to 8 h of training (train_sft --max-hours fits the schedule).
-BUDGET = {"inkling": (0.05, ["--evals", "2", "--eval-n", "30", "--max-hours", "8"])}
+# Inkling: full v0.1 training like the others (user 2026-12-05, all 12 models: the 5%/8 h short run is dropped).
+BUDGET = {
+          # Dory: same data and settings as the others; chunked loss/feed-forward + RAM offload for >8K-token
+          # examples (exact math, verified) because looped 16K-token steps otherwise held ~100 GB (Spark, 2026-12-05)
+          "dory": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
+          # Gemma 4 E4B / 26B: 262K vocabulary (16K-token logits alone ~17 GB in fp32); same exact chunked mode
+          "e4b": (0.25, ["--chunked-loss", "--offload-after", "8192"]),
+          "gemma26": (0.25, ["--chunked-loss", "--offload-after", "8192"])}
 # Inkling's built-in DSpark draft head (Unsloth's unmodified Q8_0 export, same repo revision and Apache-2.0
 # terms as the stock Inkling file): shipped next to the fine-tune for speculative decoding (2026-12-05).
 INKLING_DRAFT = ROOT / "models/inkling-2-mini-gguf/dspark-Inkling-2-Mini-Q8_0.gguf"
@@ -308,8 +315,12 @@ def files_section(key, m):
             est = (f"~{sz + kv_gb(cfg, 4096) + 0.3:.1f} GB at 4K context, ~{sz + kv_gb(cfg, 16384) + 0.3:.1f} GB at 16K"
                    if cfg else "")
             rows.append(f"| `rkllm/{file_stem(key)}_w4a16_{f.name.rsplit('_', 1)[1].split('.')[0]}.rkllm` | RKLLM w4a16, NPU {plat} | {sz:.2f} GB | {est} |")
-        notes.append("RKLLM memory is an estimate (file + 16-bit KV cache + ~0.3 GB runtime), not yet measured "
-                     "on a Flipper One. Runtime: RKLLM 1.3.1 (rkllm-runtime / rkllm_server), max context 16K.")
+        if any(r.startswith("| `rkllm/") for r in rows):
+            notes.append("RKLLM memory is an estimate (file + 16-bit KV cache + ~0.3 GB runtime), not yet measured "
+                         "on a Flipper One. Runtime: RKLLM 1.3.1 (rkllm-runtime / rkllm_server), max context 16K.")
+        else:
+            notes.append("NPU files (RKLLM w4a16 for the Flipper One's RK3576 and for RK3588 boards) are being "
+                         "converted and will be added to this repo soon.")
     for q, keys in s["gguf"].items():
         if key in keys:
             f = gguf_path(m, q)
@@ -500,6 +511,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default="", help="fixed model list (default: release/schedule.json, re-read per model)")
     ap.add_argument("--no-upload", action="store_true")
+    ap.add_argument("--no-rkllm", action="store_true",
+                    help="publish without NPU files; they are converted separately (on the Mac) and added later")
     ap.add_argument("--restart-teacher", action="store_true",
                     help="restart the teacher server when done (only the last per-model job does this)")
     a = ap.parse_args()
@@ -520,7 +533,7 @@ def main():
         if not (step(m, "train", lambda: do_train(m)) and step(m, "merge", lambda: do_merge(m))
                 and step(m, "gguf", lambda: do_gguf(m))):
             continue
-        if SPEC[m].get("rkllm") and not step(m, "rkllm", lambda: do_rkllm(m)):
+        if SPEC[m].get("rkllm") and not a.no_rkllm and not step(m, "rkllm", lambda: do_rkllm(m)):
             log(f"{m}: continuing without the RKLLM files")
         step(m, "upload", lambda: do_upload(m, not a.no_upload))
     if a.restart_teacher or not a.models:

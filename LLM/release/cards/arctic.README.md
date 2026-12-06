@@ -11,9 +11,17 @@ Delphyn Nano Arctic is a Flipper One Assistant model: a fine-tune of
 in when the default model ([Delphyn Nano Pacific](https://huggingface.co/espressocheese/delphyn-nano-pacific) or [Delphyn Nano Atlantic](https://huggingface.co/espressocheese/delphyn-nano-atlantic)) calls
 `escalate`, so only one model is loaded at a time.
 
-Planned file: a ~4-bit GGUF for llama.cpp, **if it fits**. Gemma's per-layer embedding tables are
-lookups that can stay in storage (memory-mapped), so far less than the file size needs to be in RAM.
-We're measuring this before we commit.
+## Files (v0.1, very early release)
+
+**v0.1 is a very early release:** trained on the current Flipper One tool data, but not yet evaluated. Expect rough edges. Coding, ROS and FlipCTL skills come in the next version.
+
+| File | Format | Size | Memory in use (est.) |
+|---|---|---|---|
+| `Delphyn-Nano-Arctic-v0.1-Q4_K_M.gguf` | GGUF Q4_K_M, llama.cpp on the CPU | 3.42 GB | ~3.8 GB at 4K context, ~3.9 GB at 16K |
+
+- GGUF memory is an estimate (file + 16-bit KV cache + ~0.4 GB), with llama.cpp's default f16 KV cache; quantizing the KV cache (`--cache-type-k q8_0`) lowers it.
+
+License files: `LICENSE` (CC BY-NC 4.0, our changes) and `UPSTREAM-LICENSE` (Gemma 4 E2B's own license).
 
 It is the same fine-tune as [Delphyn Mini Pacific](https://huggingface.co/espressocheese/delphyn-mini-pacific) (16 GB Flipper One) and [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) (8 GB), quantized
 for the 4 GB model.

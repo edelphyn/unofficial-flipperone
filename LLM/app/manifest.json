@@ -820,7 +820,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Pacific-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "llama.cpp",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.3,
     "min_p": 0.15,
@@ -842,7 +842,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Atlantic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "llama.cpp",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.3,
     "min_p": 0.15,
@@ -886,7 +886,7 @@
    "file_regex": "^Delphyn\\-Nano\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q3_K_M\\.gguf$",
    "quant": "Q3_K_M",
    "engine": "dory",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.6,
     "top_p": 0.95
@@ -909,7 +909,7 @@
    "file_regex": "^Delphyn\\-Micro\\-Pacific-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "llama.cpp",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.2,
     "top_p": 0.95
@@ -952,7 +952,7 @@
    "file_regex": "^Delphyn\\-Micro\\-Arctic-v(\\d+(?:\\.\\d+)*)-Q4_0\\.gguf$",
    "quant": "Q4_0",
    "engine": "llama.cpp",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 1.0,
     "top_p": 0.95,
@@ -974,7 +974,7 @@
    "file_regex": "^Delphyn\\-Micro\\-Antarctic-v(\\d+(?:\\.\\d+)*)-Q4_K_M\\.gguf$",
    "quant": "Q4_K_M",
    "engine": "dory",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 0.6,
     "top_p": 0.95
@@ -1021,7 +1021,7 @@
    "file_regex": "^Delphyn\\-Micro\\-Arctic-v(\\d+(?:\\.\\d+)*)-Q4_0\\.gguf$",
    "quant": "Q4_0",
    "engine": "llama.cpp",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 1.0,
     "top_p": 0.95,
@@ -1045,7 +1045,7 @@
    "file_regex": "^Delphyn\\-Mini\\-Arctic-v(\\d+(?:\\.\\d+)*)-IQ3_XXS\\.gguf$",
    "quant": "IQ3_XXS",
    "engine": "llama.cpp",
-   "planned": "later",
+   "planned": "v0.1",
    "sampling": {
     "temperature": 1.0,
     "top_p": 0.95,
