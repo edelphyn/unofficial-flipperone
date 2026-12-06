@@ -8,10 +8,13 @@ UTC, shown in the reader's own time zone. The privacy scan (publish_code.scan) m
 or nothing is published.
 
   envs/train/bin/python scripts/public_status.py            # build runs/public/site/
-  envs/train/bin/python scripts/public_status.py --push     # build, then publish (the cluster leader, ~10 min)
+  envs/train/bin/python scripts/public_status.py --push     # build, then publish (the cluster leader, every cycle)
 
 Published to its own repo (theonlyanonymous4/m3t0s1m-hpc, GitHub Pages, m3t0s1m-hpc.com) as ONE commit that
-each push replaces, when something on the page changed or at least hourly (so "updated" stays honest).
+each push replaces: when something on the page changed (at most every 6 min, the GitHub Pages build limit)
+or at least hourly (so "updated" stays honest). An open page reads the live feed (scripts/public_live.py,
+live.m3t0s1m-hpc.com through a Cloudflare Tunnel on every manager) every 5 s, and falls back to this
+published status.json when no machine answers.
 """
 import html
 import json
@@ -80,15 +83,19 @@ def stage_of(job, t, now):
     return f"{kind} queued", None, (fin - now) / 3600 if fin else None
 
 
-def build():
-    now = time.time()
+def load_tasks():
     try:
-        tasks = {t["id"]: t for t in json.loads((ROOT / "runs/cluster/state.json").read_text())["tasks"]}
-        nodes = json.loads((ROOT / "runs/cluster/state.json").read_text())["nodes"]
+        return {t["id"]: t for t in json.loads((ROOT / "runs/cluster/state.json").read_text())["tasks"]}
     except (OSError, ValueError, KeyError):
-        tasks, nodes = {}, {}
-    busy = {("mac" if n in ("mac", "mac-host") else n) for n in nodes
-            if any(t["state"] == "running" and t.get("node") == n for t in tasks.values())}
+        return {}
+
+
+def build(tasks=None):
+    """The public status from the cluster's jobs (default: runs/cluster/state.json)."""
+    now = time.time()
+    tasks = load_tasks() if tasks is None else tasks
+    busy = {("mac" if t.get("node") in ("mac", "mac-host") else t.get("node")) for t in tasks.values()
+            if t["state"] == "running" and t.get("node")}
     rows = []
     for repo, tier, variant, base, jobs in MODELS:
         st, ends = None, []
@@ -112,7 +119,7 @@ def build():
 
 
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><meta http-equiv=refresh content=300>
+<meta name=viewport content="width=device-width,initial-scale=1">
 <title>Delphyn v0.1 · training status</title>
 <style>
 :root{{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e5e5ea;--bar:#2f6fde;--ok:#1f8a4c}}
@@ -124,19 +131,55 @@ h1{{font-size:24px;margin:0 0 4px}} .mut{{color:var(--mut)}}
 table{{width:100%;border-collapse:collapse}} th,td{{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line);vertical-align:middle}}
 th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);font-weight:600}}
 .track{{height:6px;background:var(--line);border-radius:3px;min-width:90px}} .fill{{height:6px;background:var(--bar);border-radius:3px}}
-.done .fill{{background:var(--ok)}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
+.done .fill{{background:var(--ok)}} #live.on{{color:var(--ok);font-weight:600}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
 @media(max-width:600px){{.hide{{display:none}}}}
 </style></head><body><main>
 <h1>Delphyn v0.1 · training status</h1>
-<div class=mut>Assistant models for the Flipper One, fine-tuned on a small home cluster. Updated <span id=upd>{updated}</span>.</div>
-<div class=sum><div><b>{released} / {total}</b><span class=mut>models released</span></div>
-<div><b>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
-<table><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
+<div class=mut>Assistant models for the Flipper One, fine-tuned on a small home cluster. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
+<div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div>
+<div><b id=busy>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
+<table id=tbl><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
 {rows}</table>
-<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. Each model links to its Hugging Face page.</p>
+<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page.</p>
 </main><script>
-(function(){{var t=new Date("{updated}");if(isNaN(t))return;var m=Math.round((Date.now()-t)/60000);
-document.getElementById("upd").textContent=(m<1?"just now":m<120?m+" min ago":Math.round(m/60)+" h ago")+" ("+t.toLocaleString()+")";}})();
+(function(){{
+var LIVE="https://live.m3t0s1m-hpc.com/status.json";
+var upd="{updated}";
+function tick(){{var t=new Date(upd);if(isNaN(t))return;var s=Math.max(0,Math.round((Date.now()-t)/1000)),m=Math.round(s/60);
+document.getElementById("upd").textContent=(s<60?s+" s ago":m<120?m+" min ago":Math.round(m/60)+" h ago")+" ("+t.toLocaleString()+")";}}
+function td(text,cls){{var c=document.createElement("td");if(cls)c.className=cls;if(text!=null)c.textContent=text;return c;}}
+function draw(d){{
+ upd=d.updated_utc;
+ document.getElementById("rel").textContent=d.released+" / "+d.total;
+ document.getElementById("busy").textContent=d.machines_busy+" / "+d.machines;
+ var tb=document.getElementById("tbl"),head=tb.rows[0];
+ while(tb.rows.length>1)tb.deleteRow(1);
+ d.models.forEach(function(r){{
+  var rel=r.stage==="Released",tr=document.createElement("tr"),a=document.createElement("a"),c0=td();
+  a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);tr.appendChild(c0);
+  tr.appendChild(td(r.memory,"hide"));tr.appendChild(td(r.base,"hide"));tr.appendChild(td(r.stage,rel?"rel":""));
+  var pc=td();
+  if(r.progress!=null){{var tr2=document.createElement("div"),f=document.createElement("div");tr2.className="track"+(rel?" done":"");
+   f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";tr2.appendChild(f);pc.appendChild(tr2);}}
+  tr.appendChild(pc);tr.appendChild(td(r.time_left||(rel?"":"\u2014"),"mut"));
+  head.parentNode.appendChild(tr);
+ }});
+ tick();
+}}
+var live=false,lastLive=0,n=0;
+function mark(){{var e=document.getElementById("live");e.textContent=live?"\u25CF Live":"Not live: showing the last published numbers";e.className=live?"on":"mut";}}
+function get(u){{return fetch(u,{{cache:"no-store"}}).then(function(r){{return r.ok?r.json():null;}});}}
+function load(){{
+ n++;
+ get(LIVE+"?t="+Date.now()).then(function(d){{if(!d||!d.updated_utc)throw 0;lastLive=Date.now();live=true;mark();if(d.updated_utc!==upd)draw(d);}})
+ .catch(function(){{
+  if(live&&Date.now()-lastLive<20000)return;  // one missed answer is not an outage
+  live=false;mark();
+  if(n%12===1)get("status.json?t="+Date.now()).then(function(d){{if(d&&d.updated_utc&&d.updated_utc>upd)draw(d);}}).catch(function(){{}});
+ }});
+}}
+tick();setInterval(tick,1000);load();setInterval(load,5000);
+}})();
 </script></body></html>
 """
 
@@ -156,6 +199,7 @@ def render(s):
 
 
 REPO = ROOT / "runs/public/repo"
+MIN_GAP_S = 360  # GitHub Pages builds a branch ~10 times an hour at most: one push per 6 min stays under it
 GIT_ENV = {"GIT_AUTHOR_NAME": "theonlyanonymous4", "GIT_COMMITTER_NAME": "theonlyanonymous4"}
 
 
@@ -171,8 +215,12 @@ def push(s):
     except (OSError, ValueError):
         pass
     age = time.time() - (REPO / "status.json").stat().st_mtime if (REPO / "status.json").exists() else 1e9
-    if old.get("models") == s["models"] and old.get("machines_busy") == s["machines_busy"] and age < 3600:
+    same = old.get("models") == s["models"] and old.get("machines_busy") == s["machines_busy"]
+    if same and age < 3600:
         print("nothing changed; not pushed")
+        return
+    if age < MIN_GAP_S:
+        print(f"changed, but the last push was {age:.0f} s ago; it goes out with a later one")
         return
     for f in ("index.html", "status.json"):
         shutil.copy(OUT / f, REPO / f)

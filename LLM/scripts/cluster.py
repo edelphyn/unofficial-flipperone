@@ -394,6 +394,9 @@ def cycle(dry=False):
         "tasks": q["tasks"], "downloads": q["downloads"][-20:]}, indent=1))
 
 
+PUBLIC = [None]  # the running public page update, if any
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--once", action="store_true")
@@ -443,9 +446,11 @@ def main():
                 ns = nodes()
                 q = json.loads(QUEUE.read_text())
                 threading.Thread(target=copy_checkpoints, args=(q["tasks"], ns), daemon=True).start()
-                if n % 10 == 0:  # the public status page (only where its publishing repo is set up)
-                    subprocess.Popen([sys.executable, str(ROOT / "scripts/public_status.py"), "--push"], cwd=ROOT,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                # the public status page, every cycle: it publishes itself at most every 6 min (GitHub Pages
+                # allows ~10 builds an hour) and only where its publishing repo is set up
+                if PUBLIC[0] is None or PUBLIC[0].poll() is not None:
+                    PUBLIC[0] = subprocess.Popen([sys.executable, str(ROOT / "scripts/public_status.py"), "--push"],
+                                                 cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 bad = mesh.replicate(ns, code=(n % 10 == 0))
                 if bad and n % 10 == 0:
                     log(f"copy of the cluster files did not reach: {', '.join(bad)}")
