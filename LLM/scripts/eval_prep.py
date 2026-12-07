@@ -7,6 +7,8 @@
   3. a GPU build (CUDA in the llmcuda container if there is one, else Vulkan) of the llama.cpp the model needs (Dory: its own fork), if it isn't there
 
   envs/train/bin/python scripts/eval_prep.py dory e4b
+  envs/train/bin/python scripts/eval_prep.py dory@Q3_K_M          # another shipped size
+  envs/train/bin/python scripts/eval_prep.py --base-only granite   # only what the base model eval needs
 """
 import os
 import shutil
@@ -24,6 +26,7 @@ BASE = {  # model -> (repo, revision or None, local folder); the revisions the f
     "dory": ("nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16", "ee517dd388a9b348890ae1e00dacc5eb4d0c750d", "models/dory-1.0-4b"),
     "e4b": ("google/gemma-4-E4B-it", None, "models/gemma-4-E4B-it"),
     "granite": ("ibm-granite/granite-4.2-8b", "a7042144", "models/granite-4.2-8b"),
+    "gemma26": ("google/gemma-4-26B-A4B-it", "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", "models/gemma-4-26B-A4B-it"),
 }
 DORY_LC, DORY_COMMIT = "tools/llama.cpp-dory", "ea9494b800d6cf0ddc09f2b6370c8e87f81113ee"
 
@@ -45,15 +48,16 @@ def box(cmd, cwd=None, name="llmbuild"):
     subprocess.run(full, cwd=cwd or ROOT, check=True)
 
 
-def prep(m):
+def prep(spec, base_only=False):
+    m, _, want = spec.partition("@")
     from huggingface_hub import hf_hub_download, snapshot_download
     repo, rev, local = BASE[m]
     if not (ROOT / local / "config.json").exists():
         print(f"[prep] {m}: downloading the base model {repo}", flush=True)
         snapshot_download(repo, revision=rev, local_dir=local)
-    q = eval_quant(m)
+    q = want or eval_quant(m)
     dst = ROOT / f"runs/{m}-sft/gguf/{m}-{q}.gguf"
-    if not dst.exists():
+    if not base_only and not dst.exists():
         key = R.SPEC[m]["gguf"][q][0]
         name = f"{R.file_stem(key)}-{q}.gguf"
         print(f"[prep] {m}: fetching the released {name}", flush=True)
@@ -82,5 +86,7 @@ def prep(m):
 
 
 if __name__ == "__main__":
-    for m in sys.argv[1:]:
-        prep(m)
+    args = sys.argv[1:]
+    base_only = "--base-only" in args
+    for spec in (x for x in args if x != "--base-only"):
+        prep(spec, base_only)

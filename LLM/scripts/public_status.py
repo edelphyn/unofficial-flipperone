@@ -43,7 +43,7 @@ MODELS = [
     ("delphyn-mini-pacific", "Mini", "Pacific", "Gemma 4 E2B", ["rkllm", "npu-upload-gemma"]),
     ("delphyn-mini-atlantic", "Mini", "Atlantic", "Gemma 4 E4B", ["release-e4b", "rkllm-e4b"]),
     ("delphyn-mini-arctic", "Mini", "Arctic", "Gemma 4 26B A4B", ["release-gemma26"]),
-    ("delphyn-mini-antarctic", "Mini", "Antarctic", "Inkling 2 Mini", ["release-inkling"]),
+    ("delphyn-mini-antarctic", "Mini", "Antarctic", "Inkling 2 Mini", ["train-inkling", "release-inkling"]),
     ("delphyn-ultra", "Ultra", "", "Laguna S 2.1", ["release-ultra"]),
 ]
 # base model -> (eval model key, queue job that evaluates it)
@@ -88,9 +88,14 @@ def stage_of(job, t, now):
     return f"{kind} queued", None, (fin - now) / 3600 if fin else None
 
 
-def eval_of(base, tasks):
+# models whose shipped file is another size than the one scored for their base model: that size's own eval
+SHIPPED_EVALS = {"delphyn-nano-antarctic": ("dory-Q3_K_M", "eval-shipped"),
+                 "delphyn-micro-atlantic": ("gemma-Q8_0", "eval-shipped")}
+
+
+def eval_of(base, tasks, repo=None):
     """The evaluation column: the fine-tune's scores next to its untouched base model's, or where it stands."""
-    key, job = EVALS.get(base, (None, None))
+    key, job = SHIPPED_EVALS.get(repo) or EVALS.get(base, (None, None))
     t = tasks.get(job) if job else None
     if t is None:
         return "Not planned for v0.1"
@@ -129,7 +134,7 @@ def build(tasks=None):
         stage, prog, _ = st if st else ("Released", 1.0, None)
         left = max(ends) if ends else None  # the whole model: until its last job is done
         rows.append({"model": f"Delphyn {tier}" + (f" {variant}" if variant else ""), "memory": MEMORY[tier],
-                     "base": base, "stage": stage, "eval": eval_of(base, tasks),
+                     "base": base, "stage": stage, "eval": eval_of(base, tasks, repo),
                      "progress": None if prog is None else round(prog, 3), "time_left": about(left),
                      "link": HF + repo})
     done = sum(r["stage"] == "Released" for r in rows)

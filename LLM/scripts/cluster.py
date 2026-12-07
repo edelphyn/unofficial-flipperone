@@ -205,7 +205,7 @@ def remaining_h(task, node):
 
 def plan(q, ns, now):
     """List scheduling with reservations. Returns {job: (node, start, finish, note)}."""
-    free = {n: {} for n in ns}           # node -> slot -> time free
+    busy = {n: {} for n in ns}           # node -> slot -> [(start, end)] reserved
     mem = {n: [] for n in ns}            # node -> [(mem_gb, end)]
     finish = {}
     for t in q["tasks"]:
@@ -216,7 +216,7 @@ def plan(q, ns, now):
             if t.get("trained"):  # training is over; its tail (merge, GGUF, upload) leaves the GPU free
                 mem[n].append((t.get("tail_mem_gb", 30), end))
             else:
-                free[n][slot] = max(free[n].get(slot, now), end)
+                busy[n].setdefault(slot, []).append((now, end))
                 mem[n].append((t.get("mem_gb", 0), end))
             finish[t["id"]] = end
         elif t["state"] == "done":
@@ -246,18 +246,24 @@ def plan(q, ns, now):
             if not eligible(t, n, node) or (node.get("_unreachable")):
                 continue
             slot = t.get("slot", "gpu")
-            start = max(ready_at, free[n].get(slot, now))
+            dl = 0 if node.get("_has", {}).get(t["id"], True) else DOWNLOAD_H * 3600
+            dur = dl + 3600 * t.get("hours", 1) / node["speed"][slot]
+            start = ready_at
             if t.get("exclusive_with"):  # e.g. the Mac's macOS side needs its Linux VM idle
                 for other in t["exclusive_with"]:
-                    start = max([start] + list(free.get(other, {}).values()))
+                    start = max([start] + [e for iv in busy.get(other, {}).values() for _, e in iv])
             budget = node.get("mem_gb", 0)
-            used = sorted(mem[n], key=lambda x: x[1])
-            while sum(g for g, e in used if e > start) + t.get("mem_gb", 0) > budget and used:
-                start = max(start, min(e for g, e in used if e > start))
-                if all(e <= start for g, e in used):
+            for _ in range(50):  # the earliest start with the slot free for the whole job and memory to spare
+                s0 = start
+                for b0, b1 in sorted(busy[n].get(slot, [])):  # fill a gap before a later reservation if it fits
+                    if start < b1 and start + dur > b0:
+                        start = b1
+                used = [(g, e) for g, e in mem[n] if e > start]
+                if used and sum(g for g, _ in used) + t.get("mem_gb", 0) > budget:
+                    start = min(e for _, e in used)
+                if start == s0:
                     break
-            dl = 0 if node.get("_has", {}).get(t["id"], True) else DOWNLOAD_H * 3600
-            end = start + dl + 3600 * t.get("hours", 1) / node["speed"][slot]
+            end = start + dur
             if best is None or end < best[2]:
                 best = (n, start, end, "")
         if best is None:
@@ -265,7 +271,7 @@ def plan(q, ns, now):
             continue
         n, start, end, _ = best
         slot = t.get("slot", "gpu")
-        free[n][slot] = end
+        busy[n].setdefault(slot, []).append((start, end))
         mem[n].append((t.get("mem_gb", 0), end))
         finish[t["id"]] = end
         out[t["id"]] = best

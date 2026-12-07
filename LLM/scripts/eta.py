@@ -73,6 +73,19 @@ def metrics_rate(run_dir):
     if not spans:
         return None
     typical = statistics.median(dt / ds for dt, ds in spans)
+    # after a move to another machine (Inkling: Z13 -> Spark, 2026-12-07) or any change of pace, only the
+    # current run counts: the newest spans back to a pause or to a rate more than 2x off the newest one
+    seg, ref = [], None
+    for dt, ds in reversed(spans):
+        r = dt / ds
+        if r > 3 * typical and not seg:
+            continue  # the newest span holds a pause: look past it
+        if r > 3 * typical or (ref is not None and not ref / 2 <= r <= ref * 2):
+            break
+        ref = ref or r
+        seg.append((dt, ds))
+    if len(seg) >= 2 and len(seg) < len(spans):
+        return sum(dt for dt, _ in seg) / sum(ds for _, ds in seg)
     keep = [(dt, ds) for dt, ds in spans if dt / ds <= 3 * typical]
     return sum(dt for dt, _ in keep) / sum(ds for _, ds in keep)
 
