@@ -17,6 +17,7 @@ live.m3t0s1m-hpc.com through a Cloudflare Tunnel on every manager) every 5 s, an
 published status.json when no machine answers.
 """
 import html
+import hashlib
 import json
 import shutil
 import sys
@@ -131,11 +132,11 @@ h1{{font-size:24px;margin:0 0 4px}} .mut{{color:var(--mut)}}
 table{{width:100%;border-collapse:collapse}} th,td{{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line);vertical-align:middle}}
 th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);font-weight:600}}
 .track{{height:6px;background:var(--line);border-radius:3px;min-width:90px}} .fill{{height:6px;background:var(--bar);border-radius:3px}}
-.done .fill{{background:var(--ok)}} #live.on{{color:var(--ok);font-weight:600}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
+.done .fill{{background:var(--ok)}} #live.on{{color:#e5243b;font-weight:600}} #live.on .dot{{display:inline-block;width:8px;height:8px;margin:0 2px 1px 0;border-radius:50%;background:#e5243b;vertical-align:middle;animation:pulse 2s ease-in-out infinite}} @keyframes pulse{{0%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,.6)}} 50%{{opacity:.35}} 70%{{box-shadow:0 0 0 7px rgba(229,36,59,0)}} 100%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,0)}}}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
 @media(max-width:600px){{.hide{{display:none}}}}
 </style></head><body><main>
 <h1>Delphyn v0.1 · training status</h1>
-<div class=mut>Assistant models for the Flipper One, fine-tuned on a small home cluster. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
+<div class=mut>Computers on flying dolphins. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
 <div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div>
 <div><b id=busy>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
 <table id=tbl><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
@@ -167,7 +168,8 @@ function draw(d){{
  tick();
 }}
 var live=false,lastLive=0,n=0;
-function mark(){{var e=document.getElementById("live");e.textContent=live?"\u25CF Live":"Not live: showing the last published numbers";e.className=live?"on":"mut";}}
+var shown=null;
+function mark(){{if(shown===live)return;shown=live;var e=document.getElementById("live");if(live){{var dot=document.createElement("span");dot.className="dot";dot.setAttribute("aria-hidden","true");e.replaceChildren(dot," Live");}}else e.textContent="Not live: showing the last published numbers";e.className=live?"on":"mut";}}
 function get(u){{return fetch(u,{{cache:"no-store"}}).then(function(r){{return r.ok?r.json():null;}});}}
 function load(){{
  n++;
@@ -216,10 +218,13 @@ def push(s):
         pass
     age = time.time() - (REPO / "status.json").stat().st_mtime if (REPO / "status.json").exists() else 1e9
     same = old.get("models") == s["models"] and old.get("machines_busy") == s["machines_busy"]
-    if same and age < 3600:
+    page_mark = REPO.parent / "page.sha"  # a new page design goes out right away
+    page_sha = hashlib.sha256(PAGE.encode()).hexdigest()
+    new_page = not page_mark.exists() or page_mark.read_text().strip() != page_sha
+    if not new_page and same and age < 3600:
         print("nothing changed; not pushed")
         return
-    if age < MIN_GAP_S:
+    if age < MIN_GAP_S and not new_page:
         print(f"changed, but the last push was {age:.0f} s ago; it goes out with a later one")
         return
     for f in ("index.html", "status.json"):
@@ -232,6 +237,8 @@ def push(s):
     git("branch", "-D", "main")
     git("branch", "-m", "main")
     p = git("push", "-q", "--force", "origin", "main")
+    if p.returncode == 0:
+        page_mark.write_text(page_sha)
     print("pushed" if p.returncode == 0 else f"push FAILED: {(p.stderr or c.stderr)[-300:]}")
 
 
