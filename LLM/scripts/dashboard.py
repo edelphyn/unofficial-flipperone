@@ -551,7 +551,8 @@ def lab():
 
 def tails(n=8):
     out = {}
-    for f in sorted(JOBLOGS.glob("*.log"), key=lambda p: -p.stat().st_mtime)[:6]:
+    logs = [f for f in JOBLOGS.glob("*.log") if f.stem not in HIDDEN_JOBS]  # primary jobs only, like the job list
+    for f in sorted(logs, key=lambda p: -p.stat().st_mtime)[:6]:
         lines = [l for l in f.read_text(errors="replace").splitlines()[-200:]
                  if l.strip() and not re.search(r"slot (print_timing|update_slots|launch_slot)|srv\s+log_server", l)]
         out[f.stem] = lines[-n:]
@@ -710,7 +711,7 @@ def err(d):
 
 # Housekeeping the job list leaves out (timers and small periodic jobs): only primary work is shown,
 # meaning training / release / eval / conversion / generation jobs and model downloads.
-HIDDEN_JOBS = {"dashboard", "scheduler", "memlog", "watchdog", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
+HIDDEN_JOBS = {"dashboard", "scheduler", "memlog", "watchdog", "public-live", "tunnel", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
 
 
 def primary_job(r):
