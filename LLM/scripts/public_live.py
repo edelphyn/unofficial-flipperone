@@ -112,7 +112,8 @@ def fresh_tasks():
             t["progress"] = " ".join(x for x in (b.get("tag"), b.get("label")) if x) + f" {b['n']}/{b['total']}"
         if not r["active"]:
             marker = t.get("done_marker", "done ")
-            if any(l.startswith(marker) for l in r.get("tail", "").splitlines()[-3:]):
+            last = r.get("tail", "").splitlines()[-3:]
+            if any(l.startswith(marker) for l in last) and not any(public_status.failed_line(l) for l in last):
                 t["state"] = "done"  # it finished on its own; the scheduler records it on its next round
     return tasks
 

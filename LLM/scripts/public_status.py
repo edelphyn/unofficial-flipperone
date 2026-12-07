@@ -19,6 +19,7 @@ published status.json when no machine answers.
 import html
 import hashlib
 import json
+import re
 import shutil
 import sys
 import time
@@ -39,12 +40,15 @@ MODELS = [
     ("delphyn-micro-atlantic", "Micro", "Atlantic", "Gemma 4 E2B", []),
     ("delphyn-micro-arctic", "Micro", "Arctic", "Gemma 4 E4B", ["release-e4b"]),
     ("delphyn-micro-antarctic", "Micro", "Antarctic", "Dory 1.0 4B", ["release-dory"]),
-    ("delphyn-mini-pacific", "Mini", "Pacific", "Gemma 4 E2B", ["rkllm-gemma", "npu-upload-gemma"]),
+    ("delphyn-mini-pacific", "Mini", "Pacific", "Gemma 4 E2B", ["rkllm", "npu-upload-gemma"]),
     ("delphyn-mini-atlantic", "Mini", "Atlantic", "Gemma 4 E4B", ["release-e4b", "rkllm-e4b"]),
     ("delphyn-mini-arctic", "Mini", "Arctic", "Gemma 4 26B A4B", ["release-gemma26"]),
     ("delphyn-mini-antarctic", "Mini", "Antarctic", "Inkling 2 Mini", ["release-inkling"]),
     ("delphyn-ultra", "Ultra", "", "Laguna S 2.1", ["release-ultra"]),
 ]
+# base model -> (eval model key, queue job that evaluates it)
+EVALS = {"LFM2.5 1.2B": ("lfm25", "eval-lfm"), "LFM3 1.7B": ("lfm3", "eval-lfm"), "Gemma 4 E2B": ("gemma", "eval-gemma"),
+         "Dory 1.0 4B": ("dory", "eval-dory"), "Gemma 4 E4B": ("e4b", "eval-e4b"), "Granite 4.2 8B": ("granite", "eval-granite")}
 MEMORY = {"Nano": "4 GB", "Micro": "8 GB", "Mini": "16 GB", "Ultra": "80 GB"}
 PHYSICAL = 4  # machines in the cluster (the Mac's VM and macOS count once)
 
@@ -84,6 +88,22 @@ def stage_of(job, t, now):
     return f"{kind} queued", None, (fin - now) / 3600 if fin else None
 
 
+def eval_of(base, tasks):
+    """The evaluation column: the fine-tune's scores next to its untouched base model's, or where it stands."""
+    key, job = EVALS.get(base, (None, None))
+    t = tasks.get(job) if job else None
+    if t is None:
+        return "Not planned for v0.1"
+    sc = (t.get("scores") or {}).get(key)
+    if t["state"] == "done" and sc:
+        f, b = sc["finetune"], sc["base"]
+        pc = lambda x: f"{100 * x:.0f}%"  # noqa: E731
+        return (f"Right tool {pc(f['tools'])} (base {pc(b['tools'])}) · "
+                f"right command {pc(f['commands'])} (base {pc(b['commands'])})")
+    return {"running": "Evaluating now", "stopped": "Evaluation paused", "done": "Evaluated (scores coming)"}.get(
+        t["state"], "Evaluation queued")
+
+
 def load_tasks():
     try:
         return {t["id"]: t for t in json.loads((ROOT / "runs/cluster/state.json").read_text())["tasks"]}
@@ -109,7 +129,7 @@ def build(tasks=None):
         stage, prog, _ = st if st else ("Released", 1.0, None)
         left = max(ends) if ends else None  # the whole model: until its last job is done
         rows.append({"model": f"Delphyn {tier}" + (f" {variant}" if variant else ""), "memory": MEMORY[tier],
-                     "base": base, "stage": stage,
+                     "base": base, "stage": stage, "eval": eval_of(base, tasks),
                      "progress": None if prog is None else round(prog, 3), "time_left": about(left),
                      "link": HF + repo})
     done = sum(r["stage"] == "Released" for r in rows)
@@ -133,15 +153,15 @@ table{{width:100%;border-collapse:collapse}} th,td{{text-align:left;padding:10px
 th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);font-weight:600}}
 .track{{height:6px;background:var(--line);border-radius:3px;min-width:90px}} .fill{{height:6px;background:var(--bar);border-radius:3px}}
 .done .fill{{background:var(--ok)}} #live.on{{color:#e5243b;font-weight:600}} #live.on .dot{{display:inline-block;width:8px;height:8px;margin:0 2px 1px 0;border-radius:50%;background:#e5243b;vertical-align:middle;animation:pulse 2s ease-in-out infinite}} @keyframes pulse{{0%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,.6)}} 50%{{opacity:.35}} 70%{{box-shadow:0 0 0 7px rgba(229,36,59,0)}} 100%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,0)}}}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
-@media(max-width:600px){{.hide{{display:none}}}}
+.ev{{font-size:13px}} @media(max-width:600px){{.hide{{display:none}}}}
 </style></head><body><main>
 <h1>Delphyn v0.1 · training status</h1>
 <div class=mut>Computers on flying dolphins. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
 <div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div>
 <div><b id=busy>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
-<table id=tbl><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
+<table id=tbl><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
 {rows}</table>
-<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page.</p>
+<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
 </main><script>
 (function(){{
 var LIVE="https://live.m3t0s1m-hpc.com/status.json";
@@ -162,7 +182,7 @@ function draw(d){{
   var pc=td();
   if(r.progress!=null){{var tr2=document.createElement("div"),f=document.createElement("div");tr2.className="track"+(rel?" done":"");
    f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";tr2.appendChild(f);pc.appendChild(tr2);}}
-  tr.appendChild(pc);tr.appendChild(td(r.time_left||(rel?"":"\u2014"),"mut"));
+  tr.appendChild(pc);tr.appendChild(td(r.time_left||(rel?"":"\u2014"),"mut"));tr.appendChild(td(r.eval||"","mut ev"));
   head.parentNode.appendChild(tr);
  }});
  tick();
@@ -195,7 +215,7 @@ def render(s):
             f'<div class="track{" done" if rel else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
         rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a></td><td class=hide>{e(r["memory"])}</td>'
                  f'<td class=hide>{e(r["base"])}</td><td{" class=rel" if rel else ""}>{e(r["stage"])}</td>'
-                 f'<td>{bar}</td><td class=mut>{e(r["time_left"] or ("—" if not rel else ""))}</td></tr>\n')
+                 f'<td>{bar}</td><td class=mut>{e(r["time_left"] or ("—" if not rel else ""))}</td><td class="mut ev">{e(r["eval"])}</td></tr>\n')
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],
                        busy=s["machines_busy"], machines=s["machines"], rows=rows)
 
@@ -203,6 +223,12 @@ def render(s):
 REPO = ROOT / "runs/public/repo"
 MIN_GAP_S = 360  # GitHub Pages builds a branch ~10 times an hour at most: one push per 6 min stays under it
 GIT_ENV = {"GIT_AUTHOR_NAME": "theonlyanonymous4", "GIT_COMMITTER_NAME": "theonlyanonymous4"}
+
+
+def failed_line(line):
+    """A log line saying a step failed: "... FAILED ..." or "exit code N" with N not 0."""
+    m = re.search(r"exit code (-?\d+)", line)
+    return " FAILED" in line or bool(m and m[1] != "0")
 
 
 def push(s):

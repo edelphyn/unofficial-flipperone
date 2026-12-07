@@ -52,6 +52,7 @@ def alert(subject, body):
 
 # --- nodes (scripts/mesh.py: one name per machine, the same everywhere) --------------------------------
 import mesh  # noqa: E402
+import public_status  # noqa: E402
 from mesh import nodes, run_on  # noqa: E402,F401
 
 
@@ -310,7 +311,11 @@ def cycle(dry=False):
             continue
         run_on(node, f"rm -f logs/jobs/{j}.wanted")
         tail = log_after(node, t["id"], t.get("log_offset", 0))
-        done = any(l.startswith(t.get("done_marker", "done ")) for l in tail.splitlines()[-3:])
+        last = tail.splitlines()[-3:]
+        # the release scripts print "done <step>" even after a step failed (rkllm-gemma segfaulted in its
+        # export and was taken as done, 2026-12-06): a FAILED or nonzero exit line next to it means stopped
+        done = (any(l.startswith(t.get("done_marker", "done ")) for l in last)
+                and not any(public_status.failed_line(l) for l in last))
         t["state"] = "done" if done else "stopped"
         t["ended"] = time.strftime("%Y-%m-%d %H:%M")
         log(f"{t['id']} on {t['node']}: {t['state']}" + ("" if done else f" (last: {tail.strip().splitlines()[-1][:120] if tail.strip() else '-'})"))
@@ -318,6 +323,14 @@ def cycle(dry=False):
             last = tail.strip().splitlines()[-1][:300] if tail.strip() else "-"
             alert(f"{t['id']} {'finished' if done else 'STOPPED'} on {node['label'].split(' (')[0]}",
                   f"{t['id']} on {node['label']}: {'done' if done else 'stopped without finishing'}.\nLast log line: {last}")
+    # 1a. finished evaluations: keep their headline scores in the state (it reaches every manager, and the
+    # public page shows them). Fine-tune and untouched base, from runs/eval/v0.1-<model>-<variant>/report.json.
+    for t in q["tasks"]:
+        if t["id"].startswith("eval-") and t["state"] == "done" and "scores" not in t and t.get("node") in ns:
+            got = eval_scores(ns[t["node"]], t.get("eval_models") or [t["id"][5:]])
+            if got:
+                t["scores"] = got
+                log(f"{t['id']}: scores recorded {got}")
     # 1b. a job moved away from a machine that died: stop the old copy when that machine is back
     for t in q["tasks"]:
         o = t.get("orphan")
@@ -396,6 +409,20 @@ def cycle(dry=False):
 
 PUBLIC = [None]  # the running public page update, if any
 
+
+
+def eval_scores(node, models):
+    """{model: {"finetune"|"base": {"tools": right-tool share, "commands": right-program share}}}, or {}."""
+    code = ("import json,sys\nout={}\nfor m in sys.argv[1:]:\n for v in ('finetune','base'):\n  try:\n"
+            "   r=json.load(open(f'runs/eval/v0.1-{m}-{v}/report.json'))\n"
+            "   out.setdefault(m,{})[v]={'tools':r['tools']['overall']['tool_match'],'commands':r['cmdbench']['all']['exe_match']}\n"
+            "  except (OSError,KeyError,ValueError): pass\nprint(json.dumps(out))")
+    rc, out = run_on(node, f"python3 -c {shlex.quote(code)} {' '.join(shlex.quote(m) for m in models)}")
+    try:
+        got = json.loads(out.strip().splitlines()[-1]) if rc == 0 and out.strip() else {}
+    except ValueError:
+        return {}
+    return {m: v for m, v in got.items() if "finetune" in v and "base" in v}
 
 def main():
     ap = argparse.ArgumentParser()

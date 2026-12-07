@@ -243,13 +243,21 @@ def main():
     report = {"url": a.url, "effort": a.effort, "max_tokens": a.max_tokens,
               "template_kwargs": OPTS["template_kwargs"], "sampling": a.sampling, "time": time.strftime("%Y-%m-%d %H:%M")}
 
+    def hms(sec):
+        sec = int(sec)
+        return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
     def run(fn, items, name):
-        rows = []
+        rows, t0 = [], time.time()
         with cf.ThreadPoolExecutor(a.workers) as ex:
             for i, r in enumerate(ex.map(fn, items)):
                 rows.append(r)
-                if i % 25 == 0:
-                    print(f"[{name}] {i + 1}/{len(items)}", flush=True)
+                n = i + 1
+                if n % 10 == 0 or n == len(items):
+                    # tqdm's shape, so the dashboard and scripts/eta.py read the progress and time left
+                    spi = (time.time() - t0) / n
+                    print(f"[{out.name}] {name}: {100 * n // len(items)}%|| {n}/{len(items)} "
+                          f"[{hms(time.time() - t0)}<{hms(spi * (len(items) - n))}, {spi:.2f}s/it]", flush=True)
         with (out / f"{name}.jsonl").open("w") as f:
             for r in rows:
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
