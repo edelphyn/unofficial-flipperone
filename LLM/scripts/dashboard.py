@@ -196,6 +196,8 @@ def command_of(exec_start):
 
 def job_progress(name, log):
     """(phase, short progress text, detail dict) for a job, by job type."""
+    if name in HIDDEN_JOBS:  # infrastructure: its log quotes other jobs' progress bars (the scheduler's "last:" lines)
+        return "running", "", {}
     gen = ROOT / f"data/gen/{name}.jsonl"
     if gen.exists():
         g = generation(name)

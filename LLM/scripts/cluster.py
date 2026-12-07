@@ -213,8 +213,11 @@ def plan(q, ns, now):
             n = t["node"]
             end = now + 3600 * t.get("remaining_h", 1)
             slot = t.get("slot", "gpu")
-            free[n][slot] = max(free[n].get(slot, now), end)
-            mem[n].append((t.get("mem_gb", 0), end))
+            if t.get("trained"):  # training is over; its tail (merge, GGUF, upload) leaves the GPU free
+                mem[n].append((t.get("tail_mem_gb", 30), end))
+            else:
+                free[n][slot] = max(free[n].get(slot, now), end)
+                mem[n].append((t.get("mem_gb", 0), end))
             finish[t["id"]] = end
         elif t["state"] == "done":
             finish[t["id"]] = now
@@ -301,6 +304,13 @@ def cycle(dry=False):
         if act:
             if t in q["tasks"]:
                 t["remaining_h"] = round(remaining_h(t, node), 2)
+                # user 2026-12-06: the next GPU job starts when the GPU is free, not when the release is
+                rd = t.get("run_dir")
+                if rd and t.get("slot", "gpu") == "gpu" and not t.get("trained"):
+                    rc_d, _ = run_on(node, f"test -f {shlex.quote(rd)}/DONE")
+                    if rc_d == 0:
+                        t["trained"] = True
+                        log(f"{t['id']} on {t['node']}: training finished; the GPU is free for the next job")
             continue
         j = shlex.quote(t["id"])
         # still wanted: between a retry and its next start (jobwrap retries within 90 s) or coming back at

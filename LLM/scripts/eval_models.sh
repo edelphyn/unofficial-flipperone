@@ -7,14 +7,16 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 declare -A LCOF=([dory]=tools/llama.cpp-dory)   # models whose architecture needs their own llama.cpp
 declare -A QUANT=([e4b]=Q4_0)                    # the 4-bit GGUF each fine-tune ships (default Q4_K_M)
-box() { if command -v distrobox >/dev/null && distrobox list 2>/dev/null | grep -q " llmbuild "; then distrobox enter llmbuild -- "$@"; else "$@"; fi; }
+# CUDA builds run in the NVIDIA-enabled container (llmcuda, the laptop's RTX 5070), the others in llmbuild
+box() { local c=llmbuild; case "$*" in *build-cuda*) c=llmcuda;; esac
+  if command -v distrobox >/dev/null && distrobox list 2>/dev/null | grep -q " $c "; then distrobox enter $c -- "$@"; else "$@"; fi; }
 declare -A BASE=([lfm25]=models/lfm2.5-1.2b [lfm3]=models/lfm3-1.7b [gemma]=models/gemma-4-E2B-it [dory]=models/dory-1.0-4b [granite]=models/granite-4.2-8b [e4b]=models/gemma-4-E4B-it [gemma26]=models/gemma-4-26B-A4B-it [inkling]=models/inkling-2-mini)
 declare -A KW=([lfm3]='{"enable_thinking": false}' [dory]='{"enable_thinking": false}' [granite]='{"enable_thinking": false}' [ultra]='{"enable_thinking": false}')
 mkdir -p runs/eval/base-gguf logs/eval
 fail=0
 for m in "$@"; do
   LC=${LCOF[$m]:-tools/llama.cpp}; Q=${QUANT[$m]:-Q4_K_M}
-  BIN=; for b in build-vulkan build-cuda build-metal build-cpu; do [ -x $LC/$b/bin/llama-server ] && { BIN=$LC/$b/bin; break; }; done  # first one there (ls would sort them)
+  BIN=; for b in build-cuda build-vulkan build-metal build-cpu; do [ -x $LC/$b/bin/llama-server ] && { BIN=$LC/$b/bin; break; }; done  # first one there (ls would sort them)
   base_gguf=runs/eval/base-gguf/$m-base-$Q.gguf
   if [ ! -f "$base_gguf" ]; then
     PYTHONPATH=$LC/gguf-py envs/train/bin/python $LC/convert_hf_to_gguf.py "${BASE[$m]}" --outtype bf16 \

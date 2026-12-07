@@ -4,7 +4,7 @@
   1. the untouched base model (models/<raw>, the same revision the fine-tune started from)
   2. the released fine-tune GGUF, from its Hugging Face repo, at runs/<m>-sft/gguf/<m>-<quant>.gguf
      (skipped when the machine built it itself)
-  3. a Vulkan (GPU) build of the llama.cpp the model needs (Dory: its own fork), if it isn't there
+  3. a GPU build (CUDA in the llmcuda container if there is one, else Vulkan) of the llama.cpp the model needs (Dory: its own fork), if it isn't there
 
   envs/train/bin/python scripts/eval_prep.py dory e4b
 """
@@ -33,10 +33,15 @@ def eval_quant(m):
     return next(q for q in R.SPEC[m]["gguf"] if q.startswith("Q4"))
 
 
-def box(cmd, cwd=None):
-    has_box = shutil.which("distrobox") and " llmbuild " in subprocess.run(
-        ["distrobox", "list"], capture_output=True, text=True).stdout
-    full = ["distrobox", "enter", "llmbuild", "--", "bash", "-c", f"cd {cwd or ROOT} && {cmd}"] if has_box else ["bash", "-c", cmd]
+def containers():
+    if not shutil.which("distrobox"):
+        return ""
+    return subprocess.run(["distrobox", "list"], capture_output=True, text=True).stdout
+
+
+def box(cmd, cwd=None, name="llmbuild"):
+    full = (["distrobox", "enter", name, "--", "bash", "-c", f"cd {cwd or ROOT} && {cmd}"]
+            if f" {name} " in containers() else ["bash", "-c", cmd])
     subprocess.run(full, cwd=cwd or ROOT, check=True)
 
 
@@ -61,12 +66,18 @@ def prep(m):
         subprocess.run(["git", "clone", "-q", "--filter=blob:none", "https://github.com/brianchmielNV/llama.cpp", DORY_LC], check=True)
     if m == "dory":
         subprocess.run(["git", "-C", DORY_LC, "checkout", "-q", DORY_COMMIT], check=True)
-    if not (ROOT / lc / "build-vulkan/bin/llama-server").exists():
-        # the GPU through Vulkan (the laptop's Radeon: its NVIDIA driver can't be reached from the build
-        # container); CPU-only prompt reading made a 4B model take about a minute per test request
+    flags = "-DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF >/dev/null"
+    make = f"cmake --build {{b}} -j {os.cpu_count()} --target llama-quantize llama-server 2>&1 | tail -2"
+    if " llmcuda " in containers():
+        # the laptop's RTX 5070, through the NVIDIA-enabled container (CUDA 12.9, Blackwell sm_120)
+        if not (ROOT / lc / "build-cuda/bin/llama-server").exists():
+            print(f"[prep] {m}: building {lc} for CUDA", flush=True)
+            box(f"cmake -B build-cuda -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 {flags} && " + make.format(b="build-cuda"),
+                cwd=ROOT / lc, name="llmcuda")
+    elif not (ROOT / lc / "build-vulkan/bin/llama-server").exists():
+        # the GPU through Vulkan; CPU-only prompt reading made a 4B model take about a minute per test request
         print(f"[prep] {m}: building {lc} for Vulkan", flush=True)
-        box("cmake -B build-vulkan -DGGML_VULKAN=ON -DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF >/dev/null"
-            f" && cmake --build build-vulkan -j {os.cpu_count()} --target llama-quantize llama-server 2>&1 | tail -2", cwd=ROOT / lc)
+        box(f"cmake -B build-vulkan -DGGML_VULKAN=ON {flags} && " + make.format(b="build-vulkan"), cwd=ROOT / lc)
     print(f"[prep] {m}: ready", flush=True)
 
 
