@@ -777,7 +777,7 @@ def release_of(job):
             pass
         _QCACHE["t"] = time.time()
     t = _QCACHE["m"].get(job)
-    return None if t is None else (t.get("release") or "v0.1")
+    return None if t is None else (t.get("release", "v0.1") or None)  # "" = machine upkeep, no release
 
 
 def rel_pill(job):
@@ -785,6 +785,23 @@ def rel_pill(job):
     if not r:
         return ""
     return f' <span class="pill rel {"r2" if r == "v0.2" else "r1"}" title="part of the {e(r)} release">{e(r[1:])}</span>'
+
+
+QSTATE_PILL = {"done": "ok", "stopped": "warn", "cancelled": "warn"}
+# The Mac's Linux VM only ever runs the Rockchip (RKLLM) builds, which are postponed (user, 2026-12-09): it is
+# shown only while a queue job runs, waits or is planned on it
+HIDE_WHEN_IDLE = {"mac"}
+
+
+def hidden_node(name):
+    if name not in HIDE_WHEN_IDLE:
+        return False
+    try:
+        tasks = json.loads((ROOT / "runs/cluster/state.json").read_text()).get("tasks", [])
+    except (OSError, ValueError):
+        return False
+    return not any(t["state"] in ("running", "pending") and name in (t.get("node"), t.get("pin"), (t.get("plan") or {}).get("node"))
+                   for t in tasks)
 
 
 def cluster_html(mlabel):
@@ -798,6 +815,8 @@ def cluster_html(mlabel):
     now = time.time()
     nrows = ""
     for n, node in st.get("nodes", {}).items():
+        if hidden_node(n):
+            continue
         mine = [t for t in tasks if t["state"] == "running" and t.get("node") == n]
         nxt = [t for t in tasks if t["state"] == "pending" and (t.get("plan") or {}).get("node") == n]
         cur = "; ".join(f'<b>{e(t["id"])}</b>{rel_pill(t["id"])} ({e(t.get("progress") or "")}'
@@ -821,7 +840,14 @@ def cluster_html(mlabel):
             f' progress so far; est. = planning estimate (no progress measure yet).</p>'
             f'<h2 style="margin-top:14px">Cluster queue ({len(pend)}): planned where it finishes first</h2>'
             f'<table><tr><th>job</th><th>planned on</th><th>start</th><th>finish</th><th>after</th><th></th></tr>{prow}</table>'
-            + (f'<p class="muted">finished: ' + ", ".join(f'{e(t["id"])}{rel_pill(t["id"])} ({e(t["state"])})' for t in done) + '</p>' if done else "")
+            + (f'<details style="margin-top:8px"><summary class="muted" style="cursor:pointer">Finished queue jobs: '
+               f'{len(done)} (most recent first)</summary><table><tr><th>job</th><th>release</th><th>outcome</th>'
+               f'<th>ended</th><th>note</th></tr>'
+               + "".join(f'<tr><td><b>{e(t["id"])}</b></td><td>{rel_pill(t["id"]).strip() or "—"}</td>'
+                         f'<td><span class="pill {QSTATE_PILL.get(t["state"], "")}">{e(t["state"])}</span></td>'
+                         f'<td class="muted">{e(t.get("ended") or "—")}</td><td class="muted">{e(t.get("note") or "")}</td></tr>'
+                         for t in sorted(done, key=lambda t: t.get("ended") or "", reverse=True))
+               + '</table></details>' if done else "")
             + f'<p class="muted" style="margin:6px 0 0">Planned jobs move freely until they start; a running job stays '
               f'on its machine unless that machine dies (then it resumes elsewhere from its newest copied checkpoint). '
               f'Plan updated {e(st.get("updated", ""))} by {e(mlabel.get(st.get("leader"), st.get("leader") or "?"))}.</p>')
@@ -865,7 +891,7 @@ def render(s):
             for m in morder:
                 mine = [r for r in rs if r.get("machine", "local") == m]
                 bad = s.get("remote_errors", {}).get(m)
-                if not mine and not bad:
+                if not mine and (not bad or hidden_node(m)):
                     continue
                 out += (f'<tr><td colspan={ncols} style="padding-top:10px"><b>{e(mlabel.get(m, m))}</b>'
                         + (f' <span class="pill bad">unreachable</span> <span class="muted">{e(bad[:160])}</span>' if bad else "")

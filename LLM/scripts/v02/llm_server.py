@@ -1,0 +1,129 @@
+"""Delphyn v0.2: run a local llama.cpp server for one model and talk to it (OpenAI-compatible chat API).
+
+Used by the teacher comparison (scripts/v02/bakeoff/) and the data generators. Models are named in MODELS with
+their GGUF path per machine kind ("mac" = macOS / Metal, "spark" = CUDA); paths are relative to the home folder.
+"""
+import json
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+# key: label, GGUF (first shard), extra request fields, slots, context per slot
+MODELS = {
+    "gpt-oss-120b": {"label": "gpt-oss-120b (OpenAI, Apache-2.0), MXFP4",
+                     "gguf": {"mac": "flipper-one-llm/models/gpt-oss-120b-gguf/gpt-oss-120b-MXFP4.gguf",
+                              "spark": "flipper-one-llm/runs/ultra_pacific-sft/gguf/gptoss-MXFP4_MOE.gguf"},
+                     "extra": {"chat_template_kwargs": {"reasoning_effort": "low"}}, "slots": 8, "ctx": 16384},
+    "gpt-oss-120b-medium": {"label": "gpt-oss-120b, reasoning effort medium",
+                            "gguf": {"mac": "flipper-one-llm/models/gpt-oss-120b-gguf/gpt-oss-120b-MXFP4.gguf",
+                                     "spark": "flipper-one-llm/runs/ultra_pacific-sft/gguf/gptoss-MXFP4_MOE.gguf"},
+                            "extra": {"chat_template_kwargs": {"reasoning_effort": "medium"}}, "slots": 8, "ctx": 16384},
+    "laguna-s-2.1": {"label": "Laguna S 2.1 118B (Poolside, OpenMDW), UD-IQ4_XS, thinking on (as v0.1 used it)",
+                     "gguf": {"mac": "flipper-one-llm/models/laguna-s-2.1-gguf/UD-IQ4_XS/Laguna-S-2.1-UD-IQ4_XS-00001-of-00003.gguf"},
+                     "extra": {"chat_template_kwargs": {"enable_thinking": True}}, "slots": 8, "ctx": 16384},
+    "inkling-2-mini": {"label": "Inkling 2 Mini 26B (Thinking Machines, Apache-2.0), UD-Q8_K_XL: v0.1's main teacher",
+                       "gguf": {"mac": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf"},
+                       "extra": {}, "slots": 8, "ctx": 16384},
+    "inkling-2-small": {"label": "Inkling 2 Small 594B (Thinking Machines, Apache-2.0), UD-Q4_K_XL",
+                        "gguf": {"mac": "flipper-one-llm/models/inkling-2-small-gguf/UD-Q4_K_XL/"
+                                        "Inkling-2-Small-UD-Q4_K_XL-00001-of-00009.gguf"},
+                        "extra": {}, "slots": 4, "ctx": 16384},
+    "gemma-4-31b": {"label": "Gemma 4 31B (Google, Apache-2.0), Q8_0",
+                    "gguf": {"mac": "flipper-one-llm/models/gemma-4-31b-gguf/gemma-4-31B-it-Q8_0.gguf"},
+                    "extra": {}, "slots": 8, "ctx": 16384},
+    "mistral-small-4": {"label": "Mistral Small 4 119B (Mistral AI, Apache-2.0), Q8_0",
+                        "gguf": {"mac": "flipper-one-llm/models/mistral-small-4-gguf/Q8_0/"
+                                        "Mistral-Small-4-119B-2603-Q8_0-00001-of-00004.gguf"},
+                        "extra": {}, "slots": 8, "ctx": 16384},
+    "mistral-large-4": {"label": "Mistral Large 4 1T (Mistral AI, Mistral Ecosystem open-weight license), UD-Q2_K_XL",
+                        "gguf": {"mac": "flipper-one-llm/models/mistral-large-4-gguf/UD-Q2_K_XL/"
+                                        "Mistral-Large-4-1T-A52B-UD-Q2_K_XL-00001-of-00009.gguf"},
+                        "extra": {}, "slots": 4, "ctx": 16384},
+    "mistral-large-3": {"label": "Mistral Large 3 675B (Mistral AI, Apache-2.0), UD-Q4_K_XL",
+                        "gguf": {"mac": "flipper-one-llm/models/mistral-large-3-gguf/UD-Q4_K_XL/"
+                                        "Mistral-Large-3-675B-Instruct-2512-UD-Q4_K_XL-00001-of-00008.gguf"},
+                        "extra": {}, "slots": 4, "ctx": 16384},
+    "ergo": {"label": "Amazon Ergo 1.1T (Amazon, Ergo open-weight license), IQ2_S",
+             "gguf": {"mac": "flipper-one-llm/models/ergo-gguf/Ergo-IQ2_S-00001-of-00009.gguf"},
+             "extra": {}, "slots": 4, "ctx": 16384},
+}
+SERVER = {"mac": "flipper-one-v02/tools/llama.cpp/build-metal/bin/llama-server",
+          "spark": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server"}
+
+
+def kind():
+    return "mac" if sys.platform == "darwin" else "spark"
+
+
+class Server:
+    def __init__(self, key, port=8191, log=None):
+        self.key, self.cfg, self.port = key, MODELS[key], port
+        self.url = f"http://127.0.0.1:{port}"
+        self.log = Path(log) if log else Path(f"/tmp/llm-{key}.log")
+        self.proc = None
+
+    def __enter__(self):
+        c, k = self.cfg, kind()
+        if k == "mac":
+            gguf = HOME / c["gguf"][k]
+            size = sum(f.stat().st_size for f in gguf.parent.glob(re.sub(r"0+1-of-", "*-of-", gguf.name)))
+            limit = int(subprocess.run(["sysctl", "-n", "iogpu.wired_limit_mb"], capture_output=True, text=True).stdout or 0)
+            limit = limit * 2**20 if limit else 0.75 * int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True,
+                                                                           text=True).stdout)
+            if size + 30e9 > limit:
+                raise RuntimeError(f"{self.key}: {size / 1e9:.0f} GB of weights won't fit the GPU limit ({limit / 1e9:.0f} GB); "
+                                   "run `sudo sysctl iogpu.wired_limit_mb=480000` on the Mac (it resets at reboot)")
+        cmd = [str(HOME / SERVER[k]), "-m", str(HOME / c["gguf"][k]), "--host", "127.0.0.1", "--port", str(self.port),
+               "-np", str(c["slots"]), "-c", str(c["ctx"] * c["slots"]), "-ngl", "999", "--jinja", "-fa", "on",
+               "--no-webui", "--metrics"]
+        print(f"[server] {self.key}: {' '.join(cmd)}", flush=True)
+        self.log.parent.mkdir(parents=True, exist_ok=True)
+        self.proc = subprocess.Popen(cmd, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
+        t0 = time.time()
+        while time.time() - t0 < 3600:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"{self.key}: server exited ({self.proc.returncode}); see {self.log}")
+            try:
+                with urllib.request.urlopen(self.url + "/health", timeout=5) as r:
+                    if json.load(r).get("status") == "ok":
+                        print(f"[server] {self.key} ready in {time.time() - t0:.0f}s", flush=True)
+                        return self
+            except Exception:  # noqa: BLE001 (still loading)
+                pass
+            time.sleep(3)
+        raise RuntimeError(f"{self.key}: server not ready after 1 h")
+
+    def __exit__(self, *exc):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(120)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+
+    def chat(self, messages, max_tokens=2048, temperature=0.3, timeout=1800):
+        """(reply text, {"prompt_tokens", "completion_tokens", "seconds"})"""
+        body = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature, **self.cfg["extra"]}
+        req = urllib.request.Request(self.url + "/v1/chat/completions", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
+        t0 = time.time()
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.load(r)
+        u = j.get("usage", {})
+        return (j["choices"][0]["message"].get("content") or "",
+                {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens"),
+                 "seconds": round(time.time() - t0, 2)})
+
+
+def first_json(text):
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except ValueError:
+        return None

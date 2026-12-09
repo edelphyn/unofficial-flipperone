@@ -70,23 +70,72 @@ def about(hours):
     return f"about {round(hours / 24)} days"
 
 
+# Delphyn v0.2 (user, 2026-12-09): data preparation first; each step lists the queue jobs that do it
+V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
+             ("Build the knowledge packs (search index)", ["v02-packs"]),
+             ("Teacher writes test and training questions (2 machines)", ["v02-qgen-spark", "v02-qgen-mac"]),
+             ("Compare teachers per task: 9 open models from 6 labs",
+              ["v02-llama-mac", "v02-dl-gptoss", "v02-dl-laguna", "v02-dl-inkling-mini", "v02-dl-gemma31",
+               "v02-dl-mistral-small4", "v02-dl-mistral-large3", "v02-dl-inkling-small", "v02-dl-mistral-large4",
+               "v02-dl-ergo", "v02-bake-suite", "v02-bake-gptoss", "v02-bake-laguna", "v02-bake-inkling-mini",
+               "v02-bake-gemma31", "v02-bake-mistral-small4", "v02-bake-mistral", "v02-bake-inkling-small",
+               "v02-bake-mistral-large4", "v02-bake-ergo", "v02-bake-judge", "v02-bake-score"]),
+             ("Embed the knowledge packs (4 candidate models)", ["v02-embed"]),
+             ("Second model checks the questions (the comparison's best judge)", ["v02-qcheck"]),
+             ("Pick the embedding model (retrieval test)", ["v02-embed-bench"]),
+             ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
+             ("Generate and check the training data", ["v02-gen"])]
+
+
+def prog_of(p):
+    """0..1 from a queue job's progress text ("step 3/10", "sources 4/36"), or None."""
+    p = p or ""
+    try:
+        if p.startswith("step ") and "/" in p:
+            a, b = p[5:].split("/", 1)
+            return int(a) / max(1, int(b))
+        if p.split() and "/" in p.split()[-1]:
+            a, b = p.split()[-1].split("/")
+            return int(a) / max(1, int(b))
+    except ValueError:
+        pass
+    return None
+
+
+def v02_rows(tasks, now):
+    rows = []
+    for step, jobs in V02_STEPS:
+        ts = [tasks.get(j) for j in jobs]
+        cur = next((t for t in ts if t and t["state"] != "done"), None)
+        if all(t is None for t in ts):
+            stage, prog, left = "Not started", None, None
+        elif cur is None:
+            stage, prog, left = "Done", 1.0, None
+        else:
+            stage = {"running": "In progress", "pending": "Queued", "stopped": "Paused",
+                     "cancelled": "Cancelled"}.get(cur["state"], cur["state"])
+            run = [t for t in ts if t and t["state"] == "running"]
+            if run:  # one step on several machines: running counts as in progress, progress averaged over its jobs
+                stage = "In progress"
+                ps = [1.0 if t["state"] == "done" else (prog_of(t.get("progress")) or 0.0) for t in ts if t]
+                prog = sum(ps) / len(ps)
+                left = max((t.get("remaining_h") or 0) for t in run) or None
+            else:
+                prog = None
+                fin = max(((t.get("plan") or {}).get("finish_ts") or 0) for t in ts if t) or None
+                left = (fin - now) / 3600 if fin else None
+        rows.append({"step": step, "stage": stage, "progress": None if prog is None else round(prog, 3),
+                     "time_left": about(left)})
+    return rows
+
+
 def stage_of(job, t, now):
     """(stage text, progress 0..1 or None, hours left or None) for one queue job."""
     if t is None or t["state"] == "done":
         return None
     kind = ("NPU conversion" if job.startswith("rkllm") else "NPU file upload" if job.startswith("npu-upload")
             else "Fine-tuning")
-    prog = None
-    p = t.get("progress") or ""
-    if p.startswith("step ") and "/" in p:
-        a, b = p[5:].split("/", 1)
-        prog = int(a) / max(1, int(b))
-    elif p.split() and "/" in p.split()[-1]:
-        try:
-            a, b = p.split()[-1].split("/")
-            prog = int(a) / max(1, int(b))
-        except ValueError:
-            pass
+    prog = prog_of(t.get("progress"))
     if t["state"] == "running":
         return kind, prog, t.get("remaining_h")
     if t["state"] == "stopped":
@@ -164,7 +213,7 @@ def build(tasks=None):
     done = sum(r["stage"] == "Released" for r in rows)
     status = {"release": "v0.1", "releases": sorted({r["release"] for r in rows}), "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
               "released": done, "total": len(rows), "machines": PHYSICAL, "machines_busy": len(busy),
-              "models": rows}
+              "models": rows, "v02": v02_rows(tasks, now)}
     return status
 
 
@@ -186,6 +235,11 @@ th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut
 </style></head><body><main>
 <h1>Delphyn · training status</h1>
 <div class=mut>Computers on flying dolphins. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
+<h2 style="font-size:19px;margin:22px 0 4px">Delphyn v0.2 · data preparation</h2>
+<div class=mut style="margin-bottom:8px">The next release: public knowledge packs the models search, phishing and malware checks, coding, and log and radio-data analysis.</div>
+<table id=tbl2><tr><th>Step</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
+{v02rows}</table>
+<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
 <div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div>
 <div><b id=busy>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
 <table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
@@ -201,7 +255,7 @@ function td(text,cls){{var c=document.createElement("td");if(cls)c.className=cls
 // keep the view still: the row at the top of the screen stays at the same spot through updates and reloads
 var K="pub:"+location.pathname,t0=Date.now();
 try{{history.scrollRestoration="manual";}}catch(e){{}}
-function marks(){{return document.querySelectorAll("main h1, main .sum, #tbl tr, main p");}}
+function marks(){{return document.querySelectorAll("main h1, main h2, main .sum, #tbl tr, #tbl2 tr, main p");}}
 function sig(el){{return el.tagName+":"+((el.cells&&el.cells[0]?el.cells[0]:el).textContent.trim().slice(0,80));}}
 function anchor(){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;var r=e[i].getBoundingClientRect();if(r.height&&r.bottom>0)return {{sig:g,k:seen[g],top:r.top}};}}return null;}}
 function find(a){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;if(g===a.sig&&seen[g]===a.k)return e[i];}}return null;}}
@@ -228,6 +282,12 @@ function draw(d){{
   tr.appendChild(pc);tr.appendChild(td(r.time_left||(rel?"":"\u2014"),"mut"));tr.appendChild(td(r.eval||"","mut ev"));
   head.parentNode.appendChild(tr);
  }});
+ var t2=document.getElementById("tbl2");
+ if(t2&&d.v02){{var h2=t2.rows[0];while(t2.rows.length>1)t2.deleteRow(1);
+  d.v02.forEach(function(r){{var tr=document.createElement("tr"),dn=r.stage==="Done";tr.appendChild(td(r.step));tr.appendChild(td(r.stage,dn?"rel":""));
+   var pc=td();if(r.progress!=null){{var b=document.createElement("div"),f=document.createElement("div");b.className="track"+(dn?" done":"");
+    f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";b.appendChild(f);pc.appendChild(b);}}
+   tr.appendChild(pc);tr.appendChild(td(r.time_left||(dn?"":"\u2014"),"mut"));h2.parentNode.appendChild(tr);}});}}
  tick();
  back(st);save();
 }}
@@ -260,8 +320,15 @@ def render(s):
         rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a></td><td class=mut>{e(r.get("release", "v0.1"))}</td><td class=hide>{e(r["memory"])}</td>'
                  f'<td class=hide>{e(r["base"])}</td><td{" class=rel" if rel else ""}>{e(r["stage"])}</td>'
                  f'<td>{bar}</td><td class=mut>{e(r["time_left"] or ("—" if not rel else ""))}</td><td class="mut ev">{e(r["eval"])}</td></tr>\n')
+    v02rows = ""
+    for r in s.get("v02", []):
+        dn = r["stage"] == "Done"
+        bar = "" if r["progress"] is None else (
+            f'<div class="track{" done" if dn else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
+        v02rows += (f'<tr><td>{e(r["step"])}</td><td{" class=rel" if dn else ""}>{e(r["stage"])}</td><td>{bar}</td>'
+                    f'<td class=mut>{e(r["time_left"] or ("" if dn else "—"))}</td></tr>\n')
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],
-                       busy=s["machines_busy"], machines=s["machines"], rows=rows)
+                       busy=s["machines_busy"], machines=s["machines"], rows=rows, v02rows=v02rows)
 
 
 REPO = ROOT / "runs/public/repo"
