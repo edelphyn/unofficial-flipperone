@@ -6,6 +6,9 @@ its own split: same seed shuffle, 60 held-out examples, then the same 25% sample
 models. The result is one compact file that train_ultra.py reads without needing PyTorch:
 
   envs/train/bin/python scripts/encode_ultra.py     # data/sft/ultra.jsonl -> data/sft/ultra.tokens.npz
+  envs/train/bin/python scripts/encode_ultra.py --model ultra_pacific   # -> data/sft/ultra_pacific.tokens.npz
+All three Ultra models (ultra_spec.py) train on the same conversations (data/sft/ultra.jsonl), each in its
+own chat template.
 """
 import argparse
 import json
@@ -32,10 +35,12 @@ def main():
     ap.add_argument("--sample-frac", type=float, default=0.25)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--eval-n", type=int, default=60)
+    ap.add_argument("--model", default="ultra", choices=["ultra", "ultra_pacific", "ultra_indian"])
     a = ap.parse_args()
-    c = T.CFG["ultra"]
+    c = T.CFG[a.model]
     T.TEMPLATE_KW.clear()
     T.TEMPLATE_KW.update(c.get("template_kwargs", {}))  # thinking off, as train_sft.main() sets it
+    T.TURN_END["swap"] = c.get("turn_end")
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(c["base"])
     data = T.ROOT / "data/sft/ultra.jsonl"
@@ -52,7 +57,7 @@ def main():
     n_eval = min(a.eval_n, len(examples) // 10)
     eval_set, train_set = examples[:n_eval], examples[n_eval:]
     train_set = train_set[:max(1, round(len(train_set) * a.sample_frac))]
-    out = T.ROOT / "data/sft/ultra.tokens.npz"
+    out = T.ROOT / f"data/sft/{a.model}.tokens.npz"
     tr, ev = pack(train_set), pack(eval_set)
     np.savez_compressed(out, train_ids=tr[0], train_mask=tr[1], train_offsets=tr[2],
                         eval_ids=ev[0], eval_mask=ev[1], eval_offsets=ev[2],

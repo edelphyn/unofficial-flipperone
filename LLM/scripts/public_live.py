@@ -139,9 +139,16 @@ def refresh():
 
 
 def loop(every):
+    import importlib
+    src = Path(public_status.__file__)
+    seen = src.stat().st_mtime
     while True:
         t0 = time.time()
         try:
+            if src.stat().st_mtime != seen:  # the page's model list or wording changed: use it without a restart
+                seen = src.stat().st_mtime
+                importlib.reload(public_status)
+                print("[live] reloaded public_status.py", flush=True)
             refresh()
         except Exception as e:  # noqa: BLE001 (keep serving the last good status)
             print(f"[live] refresh failed: {type(e).__name__}: {e}", flush=True)

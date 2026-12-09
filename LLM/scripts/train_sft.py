@@ -76,6 +76,17 @@ CFG = {
         targets=r"model\.layers\.\d+\.(self_attn\.(q|k|v|o)_proj|mlp\.(shared_experts\.)?(gate|up|down)_proj)",
         r=16, alpha=32, lr=5e-5, max_len=16384, batch_tokens=16384, epochs=1,
         template_kwargs={"enable_thinking": False}),
+    # Delphyn Ultra Pacific and Indian (user 2026-12-07): also trained on the Mac by train_ultra.py; these
+    # entries give encode_ultra.py their tokenizer and template (see ultra_spec.py for the LoRA layers)
+    "ultra_pacific": dict(  # gpt-oss-120b: harmony format
+        base=ROOT / "models/gpt-oss-120b", loader=AutoModelForCausalLM, targets="", r=16, alpha=32, lr=5e-5,
+        max_len=16384, batch_tokens=16384, epochs=1, template_kwargs={"reasoning_effort": "low"},
+        # a finished conversation ends its last answer with <|return|>, but the same answer reads <|end|>
+        # once later turns follow; earlier answers are trained as they appear in history
+        turn_end=("<|return|>", "<|end|>")),
+    "ultra_indian": dict(  # Mistral Small 4
+        base=ROOT / "models/mistral-small-4", loader=AutoModelForCausalLM, targets="", r=16, alpha=32, lr=5e-5,
+        max_len=16384, batch_tokens=16384, epochs=1, template_kwargs={"reasoning_effort": "none"}),
     "gemma26": dict(  # Delphyn Mini Arctic (16 GB escalation, CPU GGUF ~3-bit). MoE: attention + the
         # shared dense MLP get LoRA; the 128 routed experts and the router stay frozen.
         base=ROOT / "models/gemma-4-26B-A4B-it", loader=AutoModelForCausalLM,
@@ -91,6 +102,7 @@ CFG = {
 
 TEMPLATE_KW = {}  # per-model chat template options, set in main()
 GEN_PREFILL = {"text": ""}  # per-model, set in main() from CFG["gen_prefill"]
+TURN_END = {"swap": None}  # per-model (final-turn end marker, its in-history form), from CFG["turn_end"]
 INKLING_LIKE = set()  # template option names the current model understands (reasoning_effort)
 
 
@@ -140,6 +152,9 @@ def _encode(tok, rec, max_len, with_reasoning, strip_call_text):
             continue
         prefix = render(tok, msgs[:i], tools, True, effort)
         upto = render(tok, msgs[:i + 1], tools, False, effort)
+        sw = TURN_END["swap"]
+        if sw and upto.endswith(sw[0]) and any(x["role"] == "assistant" for x in msgs[i + 1:]):
+            upto = upto[:-len(sw[0])] + sw[1]
         # GEN_PREFILL: text the generation prompt adds that a finished turn doesn't keep (Gemma 4
         # 26B's empty thought channel). The answer is trained after it, as the model sees it live.
         pf = GEN_PREFILL["text"]
@@ -534,6 +549,7 @@ def main():
     c = CFG[a.model]
     TEMPLATE_KW.update(c.get("template_kwargs", {}))
     GEN_PREFILL["text"] = c.get("gen_prefill", "")
+    TURN_END["swap"] = c.get("turn_end")
     if a.model == "inkling":
         INKLING_LIKE.add("reasoning_effort")
     data = Path(a.data or ROOT / f"data/sft/{a.model}.jsonl")

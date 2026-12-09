@@ -13,8 +13,17 @@ calls `escalate`, so only one model is loaded at a time.
 It's a mixture-of-experts model: 26B parameters, about 4B active per token, so it runs at small-model
 speed on the CPU. It's too large for the NPU in 16 GB.
 
-Planned files: a ~3-bit GGUF for llama.cpp (about 11.4 GB, the same size class as Inkling's file),
-picked by measured peak RAM and quality loss. It is fine-tuned in v0.1, like Inkling.
+## Files (v0.1, very early release)
+
+**v0.1 is a very early release:** trained on the current Flipper One tool data, but not yet evaluated. Expect rough edges. Coding, ROS and FlipCTL skills come in the next version.
+
+| File | Format | Size | Memory in use (est.) |
+|---|---|---|---|
+| `Delphyn-Mini-Arctic-v0.1-IQ3_XXS.gguf` | GGUF IQ3_XXS, llama.cpp on the CPU | 11.33 GB | ~12.1 GB at 4K context, ~12.6 GB at 16K |
+
+- GGUF memory is an estimate (file + 16-bit KV cache + ~0.4 GB), with llama.cpp's default f16 KV cache; quantizing the KV cache (`--cache-type-k q8_0`) lowers it.
+
+License files: `LICENSE` (CC BY-NC 4.0, our changes) and `UPSTREAM-LICENSE` (Gemma 4 26B A4B's own license).
 
 ## Status
 

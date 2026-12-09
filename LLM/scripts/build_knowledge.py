@@ -76,6 +76,8 @@ done; ls "$out" | wc -l
 
 
 def src_man():
+    # the container stops when the machine reboots and exec then fails (every build 2026-12-08 lost all sources)
+    subprocess.run(["podman", "start", "flab-deb"], capture_output=True, check=True)
     n = subprocess.run(["podman", "exec", "flab-deb", "bash", "-c", MAN_DUMP],
                        capture_output=True, text=True, check=True).stdout.strip()
     dump = ROOT / "lab/captures/man_dump"

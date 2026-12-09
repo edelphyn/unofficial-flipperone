@@ -95,9 +95,16 @@ JOB_INFO = {  # one sentence per job, shown on the dashboard
     "phishgen": ("Writes phishing-check samples: real phishing emails, links and pages plus written legitimate "
                  "ones and harmless test attachments, each answer checked against the known verdict.",
                  ["data/gen_phish/phish.jsonl"]),
-    "release-ultra": ("Delphyn Ultra (Laguna S 2.1, 118B MoE) for the 80 GB Tiiny, on the Mac with MLX: waits until all 12 "
-                      "v0.1 models are out, then trains with a HARD 2-hour cap, merges, quantizes for 80 GB, evaluates "
-                      "against the base model and uploads.", ["runs/ultra-sft", "runs/eval"]),
+    "release-ultra": ("Delphyn Ultra Atlantic (Laguna S 2.1, 118B MoE) for 80 GB machines, on the Mac with MLX. STRICT "
+                      "2-hour training cap. Starts only when the Mac Studio has nothing left to do for the 12 Flipper One "
+                      "models; then trains, merges, quantizes for 80 GB, evaluates against the base model and uploads.",
+                      ["runs/ultra-sft", "runs/eval"]),
+    "release-ultra-pacific": ("Delphyn Ultra Pacific (gpt-oss-120b, 117B MoE, MXFP4 experts) for 80 GB machines, on the Mac "
+                              "with MLX. STRICT 2-hour training cap. After Ultra Atlantic; same steps.",
+                              ["runs/ultra_pacific-sft", "runs/eval"]),
+    "release-ultra-indian": ("Delphyn Ultra Indian (Mistral Small 4, 119B MoE) for 80 GB machines, on the Mac with MLX. "
+                             "STRICT 2-hour training cap. After Ultra Pacific; same steps.",
+                             ["runs/ultra_indian-sft", "runs/eval"]),
     "release": ("v0.1 release: trains every Delphyn fine-tune one at a time (Gemma 4 E2B, LFM2.5, Granite 4.1 3B, "
                 "LFM3, Gemma 4 E4B, Dory, Gemma 4 26B A4B, Inkling 2 Mini), exports GGUF + RKLLM, writes the cards "
                 "and uploads to Hugging Face. Step markers in runs/release/, step logs in logs/release/.",
@@ -246,14 +253,15 @@ def job_progress(name, log):
             if ms:
                 return phase, (ms[-1] if isinstance(ms[-1], str) and "/" in ms[-1] else ""), {}
         return "starting", "", {}
-    if name == "release-ultra":  # Delphyn Ultra on the Mac: waiting for v0.1, then a 2-hour training cap
-        st = ROOT / "runs/ultra-sft/status.json"
+    if name.startswith("release-ultra"):  # a Delphyn Ultra model on the Mac (ultra_spec.py): STRICT 2-hour training cap
+        key = {"release-ultra": "ultra"}.get(name, name.replace("release-ultra-", "ultra_"))
+        st = ROOT / f"runs/{key}-sft/status.json"
         if st.exists() and "[ultra-train]" in log[-3000:]:
             d = json.loads(st.read_text())
             return (d["phase"], f"step {d['step']}/{d['max_steps'] or '?'} · loss {fmt_num(d['loss']) if d.get('loss') else '—'}"
-                    f" · {d.get('minutes_used', 0):.0f}/{d.get('minutes_cap', 120):.0f} min of training", d)
-        stage = re.findall(r"\[ultra\] (.+)", log)
-        steps = re.findall(r"\[ultra-(\w+)\]", log[-3000:])
+                    f" · {d.get('minutes_used', 0):.0f}/{d.get('minutes_cap', 120):.0f} min of training (strict cap)", d)
+        stage = re.findall(rf"\[{key}\] (.+)", log)
+        steps = re.findall(rf"\[{key}-(\w+)\]", log[-3000:]) or re.findall(r"\[ultra-(\w+)\]", log[-3000:])
         if stage and stage[-1].startswith("waiting for v0.1"):
             return "waiting for v0.1", stage[-1].removeprefix("waiting for v0.1: ")[:120], {}
         return (steps[-1] if steps else "starting"), (stage[-1][:120] if stage else ""), {}
@@ -713,7 +721,7 @@ def err(d):
 
 # Housekeeping the job list leaves out (timers and small periodic jobs): only primary work is shown,
 # meaning training / release / eval / conversion / generation jobs and model downloads.
-HIDDEN_JOBS = {"dashboard", "scheduler", "memlog", "watchdog", "public-live", "tunnel", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
+HIDDEN_JOBS = {"dashboard", "scheduler", "tsheal", "memlog", "watchdog", "public-live", "tunnel", "backup", "codepush", "kbdaily", "kbwatch", "physics-backup"}
 
 
 def primary_job(r):

@@ -9,9 +9,18 @@ Delphyn Micro Pacific is a Flipper One Assistant model: a fine-tune of [ibm-gran
 for the Flipper One's 8 GB model: **a default option on the NPU**, next to [Delphyn Micro Atlantic](https://huggingface.co/espressocheese/delphyn-micro-atlantic) on the CPU.
 Hard requests escalate to [Delphyn Micro Arctic](https://huggingface.co/espressocheese/delphyn-micro-arctic) or [Delphyn Micro Antarctic](https://huggingface.co/espressocheese/delphyn-micro-antarctic) on the CPU.
 
-Planned files:
-- `rkllm/`: RKLLM w4a16 for the RK3576 NPU (Flipper One).
-- A GGUF for llama.cpp on the CPU.
+## Files (v0.1, very early release)
+
+**v0.1 is a very early release:** trained on the current Flipper One tool data, but not yet evaluated. Expect rough edges. Coding, ROS and FlipCTL skills come in the next version.
+
+| File | Format | Size | Memory in use (est.) |
+|---|---|---|---|
+| `Delphyn-Micro-Pacific-v0.1-Q4_K_M.gguf` | GGUF Q4_K_M, llama.cpp on the CPU | 5.35 GB | ~6.4 GB at 4K context, ~8.4 GB at 16K |
+
+- NPU files (RKLLM w4a16 for the Flipper One's RK3576) are being converted and will be added to this repo soon.
+- GGUF memory is an estimate (file + 16-bit KV cache + ~0.4 GB), with llama.cpp's default f16 KV cache; quantizing the KV cache (`--cache-type-k q8_0`) lowers it.
+
+License files: `LICENSE` (CC BY-NC 4.0, our changes) and `UPSTREAM-LICENSE` (Granite 4.2 8B's own license).
 
 RKLLM doesn't support Granite's architecture, so the NPU files are built from an exactly
 equivalent Llama form of the weights. Granite's attention scaling constant is folded into the weights,

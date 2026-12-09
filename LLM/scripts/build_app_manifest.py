@@ -125,7 +125,8 @@ def main():
                 entry["note"] = (f"On the Flipper One this model runs on the NPU. On a computer it runs as the same "
                                  f"fine-tune's GGUF, shared with {other}.")
             models.append(entry)
-    models.append(ultra_entry(SCHED))
+    import ultra_spec
+    models += [ultra_entry(SCHED, k) for k in ultra_spec.ORDER]
     manifest = {
         "schema": 1, "app_version": APP_VERSION, "release": R.VERSION,
         "app_files": {f: f"{APP_BASE}/{f}"
@@ -158,26 +159,29 @@ def main():
         print(f"  {e['name']:24s} {e['repo']:40s} {e['quant']:8s} {e.get('note', '')[:60]}")
 
 
-def ultra_entry(sched):
-    """Delphyn Ultra (Laguna S 2.1, 118B MoE) for 80 GB machines such as a Tiiny: its own tier in the app.
-    Trained on the Mac after v0.1 (train_ultra.py, hard 2-hour cap); the GGUF's quantization is chosen
-    after measuring, so the file pattern accepts any quant tag."""
-    card = (ROOT / "release/cards/ultra.md").read_text()
+def ultra_entry(sched, key="ultra"):
+    """A Delphyn Ultra model (ultra_spec.py: Atlantic = Laguna S 2.1, Pacific = gpt-oss-120b, Indian = Mistral Small 4)
+    for 80 GB machines such as a Tiiny: its own tier in the app. Trained on the Mac (train_ultra.py, STRICT 2-hour
+    cap); the GGUF's quantization is chosen after measuring, so the file pattern accepts any quant tag."""
+    import ultra_spec
+    sp = ultra_spec.spec(key)
+    card = (ROOT / f"release/cards/{key}.md").read_text()
+    stem = R.file_stem(key).removesuffix(f"-{R.VERSION}")
     return {
-        "id": "ultra", "name": re.search(r"^# (.+)$", card, re.M).group(1), "tier": "Ultra (80 GB RAM)",
-        "role": "escalation", "base": "Laguna S 2.1",
-        "repo": f"{R.OWNER}/{build_cards.REPOS['ultra']}",
+        "id": key, "name": re.search(r"^# (.+)$", card, re.M).group(1), "tier": "Ultra (80 GB RAM)",
+        "role": "escalation", "base": sp["label"],
+        "repo": f"{R.OWNER}/{build_cards.REPOS[key]}",
         # one file or a split GGUF (the Hub's 50 GB file limit): the pattern matches part 1
-        "file_regex": r"^Delphyn-Ultra-v(\d+(?:\.\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\d{5})?\.gguf$",
+        "file_regex": rf"^{re.escape(stem)}-v(\d+(?:\.\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\d{{5}})?\.gguf$",
         "quant": "4-bit", "engine": "llama.cpp",
         "mem_overhead_gb": 8,  # 8K-context cache + compute buffers + OS, on top of the file (checked on the Mac)
-        "planned": R.VERSION if "ultra" in json.loads(R.SCHEDULE.read_text()).get("order", []) else "later",
-        "sampling": SAMPLING["ultra"], "template_kwargs": TEMPLATE_KWARGS["ultra"],
-        "model_page": f"https://huggingface.co/{R.OWNER}/{build_cards.REPOS['ultra']}",
-        "base_model": "poolside/Laguna-S-2.1",
-        "about": "The biggest Delphyn model (118B mixture of experts, about 8B active per token), for machines "
-                 "with 80 GB of memory such as a Tiiny.",
-        "license": "CC BY-NC 4.0 (non-commercial); the upstream OpenMDW License 1.1 also applies",
+        "planned": R.VERSION if key in json.loads(R.SCHEDULE.read_text()).get("order", []) else "later",
+        "sampling": sp["sampling"], "template_kwargs": sp["template_kwargs"],
+        "model_page": f"https://huggingface.co/{R.OWNER}/{build_cards.REPOS[key]}",
+        "base_model": sp["base_repo"],
+        "about": f"One of the three biggest Delphyn models ({sp['label']} by {sp['maker']}, a mixture of experts), for "
+                 "machines with 80 GB of memory such as a Tiiny. Trained for at most 2 hours, strictly.",
+        "license": f"CC BY-NC 4.0 (non-commercial); the upstream {sp['upstream_license_name']} also applies",
     }
 
 

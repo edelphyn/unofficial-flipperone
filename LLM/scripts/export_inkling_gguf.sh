@@ -30,8 +30,13 @@ echo "== 2/4 importance matrix from in-domain text"
 
 for Q in IQ3_XXS IQ2_XXS; do
   echo "== 3/4 quantize $Q"
-  "${BOX[@]}" "$BIN/llama-quantize" --imatrix "$OUT-imatrix.gguf" \
-    "$BASE_GGUF" "$OUT-$Q.gguf" "$Q"
+  # --allow-requantize: the NVFP4 experts dequantize exactly, so this equals quantizing from bf16 (the
+  # original checkpoint is NVFP4 too); without it llama-quantize stops at the first expert tensor.
+  # Written under .part and renamed only on success, so a failed run never leaves a usable-looking file.
+  rm -f "$OUT-$Q.gguf.part"
+  "${BOX[@]}" "$BIN/llama-quantize" --allow-requantize --imatrix "$OUT-imatrix.gguf" \
+    "$BASE_GGUF" "$OUT-$Q.gguf.part" "$Q"
+  mv "$OUT-$Q.gguf.part" "$OUT-$Q.gguf"
 done
 
 echo "== 4/4 sanity: perplexity on the calibration text (lower is better; compare to stock)"

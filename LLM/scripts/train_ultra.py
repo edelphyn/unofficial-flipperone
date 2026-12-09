@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""LoRA fine-tune of Delphyn Ultra (Laguna S 2.1, 118B MoE) on a Mac with MLX, with a HARD time cap.
+"""LoRA fine-tune of a Delphyn Ultra model (ultra_spec.py: Atlantic = Laguna S 2.1, Pacific = gpt-oss-120b,
+Indian = Mistral Small 4) on a Mac with MLX, with a HARD time cap.
 
 Delphyn Ultra trains for at most --max-hours (2 h, user 2026-12-05) of training time, never more:
   * the clock is the time spent in training steps, and it is saved after every step, so a crash and
@@ -16,11 +17,13 @@ LoRA (rank 16, alpha 32) on attention, the dense first-layer MLP and the shared 
 layer; the 256 routed experts and the router stay frozen. bf16 base weights (~235 GB of unified memory).
 
   envs/mac/bin/python scripts/train_ultra.py --base models/laguna-s-2.1 --out runs/ultra-sft
+  envs/mac/bin/python scripts/train_ultra.py --model ultra_pacific     # base, data, output and LoRA layers from ultra_spec
 Writes <out>/adapters.safetensors (+ adapter_config.json), status.json, metrics.jsonl, DONE.
 """
 import argparse
 import json
 import math
+import os
 import random
 import signal
 import time
@@ -33,9 +36,9 @@ import numpy as np
 from mlx.utils import tree_flatten, tree_map, tree_unflatten
 
 ROOT = Path(__file__).resolve().parent.parent
-KEYS = ["self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj", "self_attn.o_proj",
-        "mlp.gate_proj", "mlp.up_proj", "mlp.down_proj",  # the dense first layer
-        "mlp.shared_expert.gate_proj", "mlp.shared_expert.up_proj", "mlp.shared_expert.down_proj"]
+import sys  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts"))
+import ultra_spec  # noqa: E402
 STOP = {"requested": False}
 
 
@@ -49,14 +52,52 @@ def load_examples(path):
     return split("train"), split("eval"), meta
 
 
+LOSS_CHUNK = {"n": 1024}  # positions per lm_head chunk (main() sets it; 0 = whole sequence at once)
+
+
 def loss_sum(model, ids, mask):
-    """Summed cross entropy over trained (assistant) tokens, and their count."""
+    """Summed cross entropy over trained (assistant) tokens, and their count.
+    Chunked: the lm_head + cross entropy run on LOSS_CHUNK positions at a time and are recomputed in backward,
+    so the full fp32 logits (16K positions x 201K vocab = 13 GB for gpt-oss) never exist at once. Same math."""
     x = mx.array(ids)[None]
-    logits = model(x[:, :-1]).astype(mx.float32)
     tgt = x[:, 1:]
     m = mx.array(mask)[None, 1:]  # label at position t+1 predicted from t, as transformers shifts
+    n = LOSS_CHUNK["n"]
+    if n and hasattr(model, "lm_head") and hasattr(model, "model") and tgt.shape[1] > n:
+        h = model.model(x[:, :-1])
+        head = model.lm_head
+        def part(t, w):  # targets and weights are constants: only the hidden states are differentiated
+            return mx.checkpoint(lambda hc: (nn.losses.cross_entropy(head(hc).astype(mx.float32), t,
+                                                                     reduction="none") * w).sum())
+        total = mx.array(0.0)
+        for a in range(0, tgt.shape[1], n):
+            total = total + part(tgt[:, a:a + n], m[:, a:a + n])(h[:, a:a + n])
+        return total, m.sum()
+    logits = model(x[:, :-1]).astype(mx.float32)
     ce = nn.losses.cross_entropy(logits, tgt, reduction="none") * m
     return ce.sum(), m.sum()
+
+
+def memory_guard(min_gb=6.0, period=0.5):
+    """Exit at once if the machine is about to run out of memory. On unified-memory machines (the Spark's GB10)
+    the GPU's allocations aren't capped by cgroups, and running out freezes the whole machine (ssh and
+    tailscaled included, 2026-12-08), so the process checks MemAvailable itself and leaves first."""
+    import os
+    import threading
+
+    def run():
+        while True:
+            try:
+                with open("/proc/meminfo") as f:
+                    avail = next(int(x.split()[1]) for x in f if x.startswith("MemAvailable")) / 1e6
+            except (OSError, StopIteration):
+                return  # not Linux (the Mac): nothing to watch
+            if avail < min_gb:
+                print(f"[ultra-train] MEMORY GUARD: only {avail:.1f} GB available (< {min_gb} GB): exiting",
+                      flush=True)
+                os._exit(3)
+            time.sleep(period)
+    threading.Thread(target=run, daemon=True).start()
 
 
 class Clock:
@@ -81,6 +122,65 @@ class Clock:
         return self.budget - self.used
 
 
+def sink_free_sdpa(orig):
+    """gpt-oss's attention sinks, without MLX's fused sinks argument (its backward pass is not implemented:
+    "[ScaledDotProductAttentionVJP] NYI: attention sinks"). A sink is a per-head logit in the softmax
+    denominator with no value: the same as one extra key that every query sees, whose score is the sink and
+    whose value is zero. Built with one extra head dimension: queries get sink/scale there, the extra key
+    gets 1 (scaled score = sink), real keys get 0 (scores unchanged). Placed first, so the causal mask
+    (aligned to the last key) and sliding-window masks (one always-visible column added) still hold."""
+    def sdpa(q, k, v, cache, scale, mask, sinks=None):
+        if sinks is None:
+            return orig(q, k, v, cache, scale, mask=mask)
+        B, Hq, L, D = q.shape
+        Hkv = k.shape[1]
+        dt = q.dtype
+        # zero-padded to a head dim with a fused kernel (D + 1 = 65 has none, and MLX's fallback builds the full
+        # score matrix: 64 heads x 16K x 16K in fp32 for one layer). Zeros change no score: same result.
+        P = -(-(D + 1) // 16) * 16 - (D + 1)  # 64 -> 15 zeros (head dim 80)
+        sk = (sinks.astype(mx.float32) / scale).astype(dt)[None, :, None, None]
+        q2 = mx.concatenate([q, mx.broadcast_to(sk, (B, Hq, L, 1)), mx.zeros((B, Hq, L, P), dt)], axis=-1)
+        k2 = mx.concatenate([mx.concatenate([mx.zeros((B, Hkv, 1, D), dt), mx.ones((B, Hkv, 1, 1), dt)], axis=-1),
+                             mx.concatenate([k, mx.zeros((B, Hkv, k.shape[2], 1), dt)], axis=-1)], axis=2)
+        k2 = mx.concatenate([k2, mx.zeros(k2.shape[:-1] + (P,), dt)], axis=-1)
+        v2 = mx.concatenate([mx.zeros((B, Hkv, 1, D), dt), v], axis=2)
+        W, C = WINDOW["n"], 1024
+        if isinstance(mask, mx.array) and W and k.shape[2] == L and L > C:
+            # sliding-window layer (training: no cache): 1,024 queries at a time against only the keys their window
+            # can see (plus the sink), instead of an L x L mask the kernel expands per head (quadratic memory).
+            # The dropped mask entries are all masked anyway (key j is visible to query i only if i-W < j <= i).
+            outs = []
+            for a in range(0, L, C):
+                b = min(a + C, L)
+                s0 = max(0, a - W + 1)
+                kc = mx.concatenate([k2[:, :, :1], k2[:, :, 1 + s0:1 + b]], axis=2)
+                vc = mx.concatenate([v2[:, :, :1], v2[:, :, 1 + s0:1 + b]], axis=2)
+                mb = mask[..., a:b, s0:b]
+                col = mx.ones(mb.shape[:-1] + (1,), mx.bool_) if mb.dtype == mx.bool_ else \
+                    mx.zeros(mb.shape[:-1] + (1,), mb.dtype)
+                outs.append(mx.fast.scaled_dot_product_attention(q2[:, :, a:b], kc, vc, scale=scale,
+                                                                 mask=mx.concatenate([col, mb], axis=-1)))
+            return mx.concatenate(outs, axis=2)
+        if isinstance(mask, mx.array):
+            col = mx.ones(mask.shape[:-1] + (1,), mx.bool_) if mask.dtype == mx.bool_ else \
+                mx.zeros(mask.shape[:-1] + (1,), mask.dtype)
+            mask = mx.concatenate([col, mask], axis=-1)
+        return mx.fast.scaled_dot_product_attention(q2, k2, v2, scale=scale, mask=mask)
+    return sdpa
+
+
+WINDOW = {"n": 0}  # gpt-oss sliding window (patch_for_training sets it)
+
+
+def patch_for_training(model):
+    """Model-specific changes needed only for training (the forward results are unchanged)."""
+    if getattr(model, "model_type", None) == "gpt_oss" or type(model).__module__.endswith("gpt_oss"):
+        import mlx_lm.models.gpt_oss as g
+        g.scaled_dot_product_attention = sink_free_sdpa(g.scaled_dot_product_attention)
+        WINDOW["n"] = getattr(model.args, "sliding_window", 0) or 0
+        print("[ultra-train] gpt-oss: attention sinks computed as an extra key (trainable)", flush=True)
+
+
 def evaluate(model, eval_set):
     tot = n = 0.0
     for ids, mask in eval_set:
@@ -92,23 +192,31 @@ def evaluate(model, eval_set):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--base", default=str(ROOT / "models/laguna-s-2.1"))
-    ap.add_argument("--data", default=str(ROOT / "data/sft/ultra.tokens.npz"))
-    ap.add_argument("--out", default=str(ROOT / "runs/ultra-sft"))
+    ap.add_argument("--model", default="ultra", choices=ultra_spec.ORDER)
+    ap.add_argument("--base")
+    ap.add_argument("--data")
+    ap.add_argument("--out")
     ap.add_argument("--max-hours", type=float, default=2.0, help="HARD cap on training time (default 2 h)")
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--alpha", type=float, default=32)
     ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--batch-tokens", type=int, default=16384)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--loss-chunk", type=int, default=1024, help="lm_head positions per chunk (0 = off)")
+    ap.add_argument("--max-len", type=int, default=int(os.environ.get("ULTRA_MAX_LEN", 0)),
+                    help="skip examples longer than this (0 = none; env ULTRA_MAX_LEN)")
     ap.add_argument("--calibrate-steps", type=int, default=4, help="steps timed before fitting the schedule")
     a = ap.parse_args()
+    memory_guard()
+    if sys.platform != "darwin":  # unified memory (the Spark): freed buffers go back to the system, not MLX's cache
+        mx.set_cache_limit(4 << 30)
+    LOSS_CHUNK["n"] = a.loss_chunk
     assert a.max_hours <= 2.0, "Delphyn Ultra is capped at 2 hours of training"
+    sp = ultra_spec.spec(a.model)
+    a.base, a.data, a.out = a.base or str(sp["base_path"]), a.data or str(sp["tokens"]), a.out or str(sp["run_path"])
+    keys = sp["keys"]
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    if (out / "DONE").exists():
-        print(f"[ultra-train] {out} already finished (DONE)", flush=True)
-        return
 
     def on_term(*_):
         STOP["requested"] = True
@@ -120,17 +228,40 @@ def main():
     from mlx_lm.tuner.utils import linear_to_lora_layers
 
     train_set, eval_set, meta = load_examples(a.data)
+    if a.max_len:  # memory-limited machines (the Spark: 8,192 fits; 1-3% of the examples are longer)
+        n0 = len(train_set)
+        train_set = [x for x in train_set if len(x[0]) <= a.max_len]
+        eval_set = [x for x in eval_set if len(x[0]) <= a.max_len]
+        meta = dict(meta, train_examples=len(train_set), train_tokens=sum(len(x[0]) for x in train_set))
+        print(f"[ultra-train] --max-len {a.max_len}: skipped {n0 - len(train_set)} longer training examples", flush=True)
     print(f"[ultra-train] data: {meta['train_examples']} examples, {meta['train_tokens'] / 1e6:.1f}M tokens "
           f"({meta['sample_frac']:.0%} sample), eval {len(eval_set)}", flush=True)
+    base_f = out / "eval_base.json"
+    base_ok = base_f.exists() and json.loads(base_f.read_text()).get("n") == len(eval_set)
+    if (out / "DONE").exists() and base_ok:
+        print(f"[ultra-train] {out} already finished (DONE)", flush=True)
+        return
     t = time.time()
     model, _ = load(a.base)
     print(f"[ultra-train] loaded {a.base} in {time.time() - t:.0f}s", flush=True)
+    patch_for_training(model)
     model.freeze()
-    cfg = {"rank": a.rank, "scale": a.alpha / a.rank, "dropout": 0.0, "keys": KEYS}
+    cfg = {"rank": a.rank, "scale": a.alpha / a.rank, "dropout": 0.0, "keys": keys}
     linear_to_lora_layers(model, len(model.layers), cfg)
+    n_lora = sum(1 for k, _ in tree_flatten(model.trainable_parameters()) if k.endswith("lora_a"))
+    assert n_lora >= len(model.layers), f"only {n_lora} LoRA layers for {len(model.layers)} blocks: keys don't match"
     (out / "adapter_config.json").write_text(json.dumps({
         "fine_tune_type": "lora", "num_layers": len(model.layers), "lora_parameters": cfg,
         "base": Path(a.base).name, "max_hours": a.max_hours}, indent=1))
+    if not base_ok:  # before the adapters load: fresh LoRA layers are zero, so this is exactly the base model
+        t = time.time()
+        model.eval()
+        base_eval = evaluate(model, eval_set)
+        base_f.write_text(json.dumps({"eval_loss": base_eval, "n": len(eval_set)}))
+        print(f"[ultra-train] eval loss before training: {base_eval:.4f} on {len(eval_set)} held-out examples "
+              f"({time.time() - t:.0f}s, outside the training clock)", flush=True)
+        if (out / "DONE").exists():  # trained already; only the baseline was missing or on another eval set
+            return
     adapters = out / "adapters.safetensors"
     if adapters.exists():  # resume: the LoRA weights of the last save
         model.load_weights(str(adapters), strict=False)
@@ -149,15 +280,6 @@ def main():
     avg_len = meta["train_tokens"] / max(1, meta["train_examples"])
     accum = max(1, round(a.batch_tokens / avg_len))
     metrics = (out / "metrics.jsonl").open("a")
-
-    if st["step"] == 0 and not (out / "eval_base.json").exists():
-        t = time.time()
-        model.eval()
-        base_eval = evaluate(model, eval_set)
-        model.train()
-        (out / "eval_base.json").write_text(json.dumps({"eval_loss": base_eval}))
-        print(f"[ultra-train] eval loss before training: {base_eval:.4f} ({time.time() - t:.0f}s, outside the "
-              f"training clock)", flush=True)
 
     opt = optim.AdamW(learning_rate=a.lr, weight_decay=0.0)
     if (out / "optimizer.safetensors").exists():
@@ -209,6 +331,9 @@ def main():
             grads = g if grads is None else tree_map(lambda x, y: x + y, grads, g)
             mx.eval(grads, s, c)
             tot, cnt = tot + s.item(), cnt + c.item()
+            del g
+            if sys.platform != "darwin":  # unified memory: hand freed buffers back now (fragmentation OOM'd at step 5)
+                mx.clear_cache()
         grads = tree_map(lambda x: x / max(1.0, cnt), grads)  # sum / trained tokens, as train_sft
         opt.learning_rate = lr_at(st["step"])
         opt.update(model, grads)

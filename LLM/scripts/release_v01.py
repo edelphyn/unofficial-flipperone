@@ -109,7 +109,7 @@ def schedule():
     """Models of this release, in order: release/schedule.json {"order": [...]}, else ORDER."""
     try:
         order = json.loads(SCHEDULE.read_text())["order"]
-        bad = [m for m in order if m not in SPEC and m != "ultra"]  # ultra: release_ultra.py (Mac, MLX)
+        bad = [m for m in order if m not in SPEC and not m.startswith("ultra")]  # Ultras: release_ultra.py (Mac, MLX)
         if bad:
             log(f"schedule.json: unknown models {bad} ignored")
         return [m for m in order if m in SPEC]
@@ -228,6 +228,19 @@ def gguf_path(m, q):
     return run_dir(m) / "gguf" / f"{m}-{q}.gguf"
 
 
+def gguf_ok(path, min_gb=0.0):
+    """A finished GGUF: the magic bytes and a plausible size (a failed llama-quantize leaves a stub)."""
+    try:
+        with open(path, "rb") as f:
+            magic = f.read(4)
+    except OSError:
+        return False
+    ok = magic == b"GGUF" and path.stat().st_size >= min_gb * 1e9
+    if not ok:
+        log(f"{path.name}: not a finished GGUF ({magic!r}, {path.stat().st_size / 1e9:.2f} GB)")
+    return ok
+
+
 def do_gguf(m):
     s = SPEC[m]
     gdir = run_dir(m) / "gguf"
@@ -236,9 +249,11 @@ def do_gguf(m):
     if s.get("inkling"):
         calib = ROOT / "data/calib/inkling/calib.txt"
         rc = sh(["bash", "scripts/export_inkling_gguf.sh", merged_dir(m), calib, gdir / "inkling"], f"{m}-gguf")
-        if rc == 0 and (gdir / "inkling-IQ3_XXS.gguf").exists():
+        if rc != 0:
+            return False
+        if (gdir / "inkling-IQ3_XXS.gguf") != gguf_path(m, "IQ3_XXS"):
             os.replace(gdir / "inkling-IQ3_XXS.gguf", gguf_path(m, "IQ3_XXS"))
-        return gguf_path(m, "IQ3_XXS").exists()
+        return gguf_ok(gguf_path(m, "IQ3_XXS"), min_gb=5)
     base = gdir / f"{m}-BF16.gguf"
     if not base.exists():
         if sh([PY, llama / "convert_hf_to_gguf.py", merged_dir(m), "--outtype", "bf16", "--outfile", base],
@@ -365,6 +380,10 @@ def files_section(key, m):
                 f"`UPSTREAM-LICENSE` ({s['name']}'s own license).\n"))
 
 
+# Ollama's default context (4096 tokens) is too small for chat front ends such as Open WebUI, which add
+# their own system prompt and tool definitions (a first message measured 6837 tokens, 2026-12-07).
+OLLAMA_PARAMS = '{"num_ctx": 16384}\n'
+
 # --- upload -------------------------------------------------------------------------------------
 def _strip_upstream_vocab(f, d, base):
     """Copy f to the scan folder d. For tokenizer vocabularies that are IDENTICAL to the original model's,
@@ -454,9 +473,12 @@ def do_upload(m, upload=True):
                 link(f, stage / "rkllm" / f"{file_stem(k)}_w4a16_{plat}.rkllm")
         for q, ks in s["gguf"].items():
             if k in ks and gguf_path(m, q).exists():
+                assert gguf_ok(gguf_path(m, q)), f"refusing to upload a broken {gguf_path(m, q)}"
                 link(gguf_path(m, q), stage / f"{file_stem(k)}-{q}.gguf")
         if s.get("inkling") and INKLING_DRAFT.exists():
             link(INKLING_DRAFT, stage / INKLING_DRAFT.name)
+        if any(stage.glob("*.gguf")):  # Ollama (hf.co/...) reads its run settings from this file
+            (stage / "params").write_text(OLLAMA_PARAMS)
         if not scan_ok(stage):
             ok = False
             continue

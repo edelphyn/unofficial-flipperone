@@ -44,11 +44,18 @@ MODELS = [
     ("delphyn-mini-atlantic", "Mini", "Atlantic", "Gemma 4 E4B", ["release-e4b", "rkllm-e4b"]),
     ("delphyn-mini-arctic", "Mini", "Arctic", "Gemma 4 26B A4B", ["release-gemma26"]),
     ("delphyn-mini-antarctic", "Mini", "Antarctic", "Inkling 2 Mini", ["train-inkling", "release-inkling"]),
-    ("delphyn-ultra", "Ultra", "", "Laguna S 2.1", ["release-ultra"]),
+    # Delphyn Ultra (80 GB machines): STRICT 2-hour training cap each; start once the Mac has no other v0.1 work
+    ("delphyn-ultra-atlantic", "Ultra", "Atlantic", "Laguna S 2.1", ["release-ultra"]),
+    ("delphyn-ultra-pacific", "Ultra", "Pacific", "gpt-oss-120b", ["release-ultra-pacific"]),
+    ("delphyn-ultra-indian", "Ultra", "Indian", "Mistral Small 4", ["release-ultra-indian"]),
 ]
 # base model -> (eval model key, queue job that evaluates it)
 EVALS = {"LFM2.5 1.2B": ("lfm25", "eval-lfm"), "LFM3 1.7B": ("lfm3", "eval-lfm"), "Gemma 4 E2B": ("gemma", "eval-gemma"),
-         "Dory 1.0 4B": ("dory", "eval-dory"), "Gemma 4 E4B": ("e4b", "eval-e4b"), "Granite 4.2 8B": ("granite", "eval-granite")}
+         "Dory 1.0 4B": ("dory", "eval-dory"), "Gemma 4 E4B": ("e4b", "eval-e4b"), "Granite 4.2 8B": ("granite", "eval-granite"),
+         "Inkling 2 Mini": ("inkling-IQ3_XXS", "eval-inkling"), "Gemma 4 26B A4B": ("gemma26-IQ3_XXS", "eval-gemma26"),
+         # the Ultras are scored inside their release jobs, after training
+         "Laguna S 2.1": ("ultra", "release-ultra"), "gpt-oss-120b": ("ultra_pacific", "release-ultra-pacific"),
+         "Mistral Small 4": ("ultra_indian", "release-ultra-indian")}
 MEMORY = {"Nano": "4 GB", "Micro": "8 GB", "Mini": "16 GB", "Ultra": "80 GB"}
 PHYSICAL = 4  # machines in the cluster (the Mac's VM and macOS count once)
 
@@ -93,7 +100,19 @@ SHIPPED_EVALS = {"delphyn-nano-antarctic": ("dory-Q3_K_M", "eval-shipped"),
                  "delphyn-micro-atlantic": ("gemma-Q8_0", "eval-shipped")}
 
 
+# repos that ship only an NPU (RKLLM) file: its quality can only be measured on the board itself, so the page
+# shows the scores of the same fine-tune's GGUF and says so
+NPU_ONLY = {"delphyn-mini-pacific", "delphyn-mini-atlantic"}
+
+
 def eval_of(base, tasks, repo=None):
+    text = _eval_of(base, tasks, repo)
+    if repo in NPU_ONLY and text.startswith("Right tool"):
+        return "Same fine-tune as a GGUF (the NPU file needs the board): " + text
+    return text
+
+
+def _eval_of(base, tasks, repo=None):
     """The evaluation column: the fine-tune's scores next to its untouched base model's, or where it stands."""
     key, job = SHIPPED_EVALS.get(repo) or EVALS.get(base, (None, None))
     t = tasks.get(job) if job else None
@@ -105,6 +124,8 @@ def eval_of(base, tasks, repo=None):
         pc = lambda x: f"{100 * x:.0f}%"  # noqa: E731
         return (f"Right tool {pc(f['tools'])} (base {pc(b['tools'])}) · "
                 f"right command {pc(f['commands'])} (base {pc(b['commands'])})")
+    if t["state"] == "running" and not job.startswith("eval-"):
+        return "Evaluated after training"
     return {"running": "Evaluating now", "stopped": "Evaluation paused", "done": "Evaluated (scores coming)"}.get(
         t["state"], "Evaluation queued")
 

@@ -27,13 +27,20 @@ BASE = {  # model -> (repo, revision or None, local folder); the revisions the f
     "e4b": ("google/gemma-4-E4B-it", None, "models/gemma-4-E4B-it"),
     "granite": ("ibm-granite/granite-4.2-8b", "a7042144", "models/granite-4.2-8b"),
     "gemma26": ("google/gemma-4-26B-A4B-it", "4d7ae4984b7db7de8f8457170b3f1a419ee76d52", "models/gemma-4-26B-A4B-it"),
+    # already on the eval machine (downloaded for the first evals); None: the revision there
+    "gemma": ("google/gemma-4-E2B-it", None, "models/gemma-4-E2B-it"),
+    "lfm25": ("LiquidAI/LFM2.5-1.2B-Instruct", None, "models/lfm2.5-1.2b"),
+    "lfm3": ("LiquidAI/LFM3-1.7B", None, "models/lfm3-1.7b"),
+    # Inkling's base is the stock GGUF (runs/eval/base-gguf/inkling-base-IQ3_XXS.gguf), not the 50 GB checkpoint
+    "inkling": ("inkling-ai/Inkling-2-Mini", None, "models/inkling-2-mini"),
 }
+INKLING_STOCK = "Inkling-2-Mini-UD-IQ3_XXS.gguf"
 DORY_LC, DORY_COMMIT = "tools/llama.cpp-dory", "ea9494b800d6cf0ddc09f2b6370c8e87f81113ee"
 
 
 def eval_quant(m):
     """The fine-tune's 4-bit GGUF that a Flipper One tier ships (the one eval_models.sh scores)."""
-    return next(q for q in R.SPEC[m]["gguf"] if q.startswith("Q4"))
+    return next((q for q in R.SPEC[m]["gguf"] if q.startswith("Q4")), next(iter(R.SPEC[m]["gguf"])))
 
 
 def containers():
@@ -52,10 +59,19 @@ def prep(spec, base_only=False):
     m, _, want = spec.partition("@")
     from huggingface_hub import hf_hub_download, snapshot_download
     repo, rev, local = BASE[m]
-    if not (ROOT / local / "config.json").exists():
+    q = want or eval_quant(m)
+    base_gguf = ROOT / f"runs/eval/base-gguf/{m}-base-{q}.gguf"
+    if m == "inkling" and not base_gguf.exists():
+        # the stock Unsloth file, which Mini Antarctic also ships: fetched from Hugging Face directly (copying
+        # 11.6 GB between machines over the Tailscale relay timed out)
+        print(f"[prep] inkling: fetching the stock {INKLING_STOCK}", flush=True)
+        got = hf_hub_download(f"{R.OWNER}/{build_cards.REPOS['inkling']}", INKLING_STOCK, local_dir="models/inkling-2-mini-gguf")
+        base_gguf.parent.mkdir(parents=True, exist_ok=True)
+        base_gguf.symlink_to(os.path.relpath(got, base_gguf.parent))
+    have_base_gguf = base_gguf.exists()
+    if not have_base_gguf and not (ROOT / local / "config.json").exists():
         print(f"[prep] {m}: downloading the base model {repo}", flush=True)
         snapshot_download(repo, revision=rev, local_dir=local)
-    q = want or eval_quant(m)
     dst = ROOT / f"runs/{m}-sft/gguf/{m}-{q}.gguf"
     if not base_only and not dst.exists():
         key = R.SPEC[m]["gguf"][q][0]
@@ -71,14 +87,14 @@ def prep(spec, base_only=False):
     if m == "dory":
         subprocess.run(["git", "-C", DORY_LC, "checkout", "-q", DORY_COMMIT], check=True)
     flags = "-DLLAMA_CURL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF >/dev/null"
-    make = f"cmake --build {{b}} -j {os.cpu_count()} --target llama-quantize llama-server 2>&1 | tail -2"
+    make = f"cmake --build {{b}} -j {os.cpu_count()} --target llama-quantize llama-server llama-imatrix 2>&1 | tail -2"
     if " llmcuda " in containers():
         # the laptop's RTX 5070, through the NVIDIA-enabled container (CUDA 12.9, Blackwell sm_120)
-        if not (ROOT / lc / "build-cuda/bin/llama-server").exists():
+        if not (ROOT / lc / "build-cuda/bin/llama-imatrix").exists():
             print(f"[prep] {m}: building {lc} for CUDA", flush=True)
             box(f"cmake -B build-cuda -DGGML_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=120 {flags} && " + make.format(b="build-cuda"),
                 cwd=ROOT / lc, name="llmcuda")
-    elif not (ROOT / lc / "build-vulkan/bin/llama-server").exists():
+    elif not (ROOT / lc / "build-vulkan/bin/llama-imatrix").exists():
         # the GPU through Vulkan; CPU-only prompt reading made a 4B model take about a minute per test request
         print(f"[prep] {m}: building {lc} for Vulkan", flush=True)
         box(f"cmake -B build-vulkan -DGGML_VULKAN=ON {flags} && " + make.format(b="build-vulkan"), cwd=ROOT / lc)

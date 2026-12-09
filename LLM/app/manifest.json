@@ -1087,12 +1087,12 @@
   },
   {
    "id": "ultra",
-   "name": "Delphyn Ultra",
+   "name": "Delphyn Ultra Atlantic",
    "tier": "Ultra (80 GB RAM)",
    "role": "escalation",
    "base": "Laguna S 2.1",
-   "repo": "espressocheese/delphyn-ultra",
-   "file_regex": "^Delphyn-Ultra-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\\d{5})?\\.gguf$",
+   "repo": "espressocheese/delphyn-ultra-atlantic",
+   "file_regex": "^Delphyn\\-Ultra\\-Atlantic-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\\d{5})?\\.gguf$",
    "quant": "4-bit",
    "engine": "llama.cpp",
    "mem_overhead_gb": 8,
@@ -1105,10 +1105,58 @@
    "template_kwargs": {
     "enable_thinking": false
    },
-   "model_page": "https://huggingface.co/espressocheese/delphyn-ultra",
+   "model_page": "https://huggingface.co/espressocheese/delphyn-ultra-atlantic",
    "base_model": "poolside/Laguna-S-2.1",
-   "about": "The biggest Delphyn model (118B mixture of experts, about 8B active per token), for machines with 80 GB of memory such as a Tiiny.",
+   "about": "One of the three biggest Delphyn models (Laguna S 2.1 by Poolside, a mixture of experts), for machines with 80 GB of memory such as a Tiiny. Trained for at most 2 hours, strictly.",
    "license": "CC BY-NC 4.0 (non-commercial); the upstream OpenMDW License 1.1 also applies"
+  },
+  {
+   "id": "ultra_pacific",
+   "name": "Delphyn Ultra Pacific",
+   "tier": "Ultra (80 GB RAM)",
+   "role": "escalation",
+   "base": "gpt-oss-120b",
+   "repo": "espressocheese/delphyn-ultra-pacific",
+   "file_regex": "^Delphyn\\-Ultra\\-Pacific-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\\d{5})?\\.gguf$",
+   "quant": "4-bit",
+   "engine": "llama.cpp",
+   "mem_overhead_gb": 8,
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 1.0,
+    "top_p": 1.0
+   },
+   "template_kwargs": {
+    "reasoning_effort": "low"
+   },
+   "model_page": "https://huggingface.co/espressocheese/delphyn-ultra-pacific",
+   "base_model": "openai/gpt-oss-120b",
+   "about": "One of the three biggest Delphyn models (gpt-oss-120b by OpenAI, a mixture of experts), for machines with 80 GB of memory such as a Tiiny. Trained for at most 2 hours, strictly.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies"
+  },
+  {
+   "id": "ultra_indian",
+   "name": "Delphyn Ultra Indian",
+   "tier": "Ultra (80 GB RAM)",
+   "role": "escalation",
+   "base": "Mistral Small 4",
+   "repo": "espressocheese/delphyn-ultra-indian",
+   "file_regex": "^Delphyn\\-Ultra\\-Indian-v(\\d+(?:\\.\\d+)*)-[A-Za-z0-9_]+(?:-00001-of-\\d{5})?\\.gguf$",
+   "quant": "4-bit",
+   "engine": "llama.cpp",
+   "mem_overhead_gb": 8,
+   "planned": "v0.1",
+   "sampling": {
+    "temperature": 0.7,
+    "top_p": 1.0
+   },
+   "template_kwargs": {
+    "reasoning_effort": "none"
+   },
+   "model_page": "https://huggingface.co/espressocheese/delphyn-ultra-indian",
+   "base_model": "mistralai/Mistral-Small-4-119B-2603",
+   "about": "One of the three biggest Delphyn models (Mistral Small 4 by Mistral AI, a mixture of experts), for machines with 80 GB of memory such as a Tiiny. Trained for at most 2 hours, strictly.",
+   "license": "CC BY-NC 4.0 (non-commercial); the upstream Apache License 2.0 also applies"
   }
  ],
  "knowledge": {

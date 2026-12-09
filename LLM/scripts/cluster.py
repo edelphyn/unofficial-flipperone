@@ -35,6 +35,18 @@ QUEUE = ROOT / "release/queue.json"
 STATE = ROOT / "runs/cluster/state.json"
 DOWNLOAD_H = 0.5  # planning allowance for a model download
 FAILOVER_S = 20 * 60  # a running job's machine unreachable this long: the job moves elsewhere
+HOLD = ROOT / "runs/cluster/hold_failover_until"  # epoch seconds: machines are being moved, don't move jobs before
+
+
+def failover_s():
+    """FAILOVER_S, or effectively never while a hold is set (the user is moving the machines; they come back
+    on their own and resume from their checkpoints)."""
+    try:
+        if time.time() < float(HOLD.read_text().strip()):
+            return float("inf")
+    except (OSError, ValueError):
+        pass
+    return FAILOVER_S
 
 
 def log(msg):
@@ -57,7 +69,11 @@ from mesh import nodes, run_on  # noqa: E402,F401
 
 
 def job_active(node, job):
-    rc, out = run_on(node, f"scripts/jobctl.sh status {shlex.quote(job)} 2>/dev/null | head -1; echo __answered__")
+    cmd = f"scripts/jobctl.sh status {shlex.quote(job)} 2>/dev/null | head -1; echo __answered__"
+    rc, out = run_on(node, cmd)
+    if rc in (124, 255) or "__answered__" not in out:
+        # one dropped answer (a busy machine, a relay hiccup) is not an outage: ask once more first
+        rc, out = run_on(node, cmd)
     if rc in (124, 255) or "__answered__" not in out:
         return None  # unreachable (timeout, or SSH refused / failed): unknown, NOT stopped
     out = out.replace("__answered__", "")
@@ -177,6 +193,26 @@ def eligible(task, name, node):
     return node.get("speed", {}).get(slot, 0) > 0
 
 
+def idle_blockers(task, tasks, ns):
+    """Jobs that must finish before a task with "idle_nodes" may start (Delphyn Ultra, user 2026-12-07: only once
+    the Mac Studio has nothing else it could possibly do for the 12 Flipper One models): every other running or
+    pending job that runs on, is planned on, or could run on one of those machines, and every stopped job pinned to
+    one of them (unfinished work for that machine: a VM crash leaves its job "stopped", and Delphyn Ultra once
+    started at that moment, 2026-12-07). Held (v0.2) jobs don't count, nor other idle_nodes jobs (the Ultras order
+    themselves with "after")."""
+    idle = task.get("idle_nodes") or []
+    return [o["id"] for o in tasks
+            if o is not task and not o.get("idle_nodes")
+            and ((o["state"] in ("running", "pending")
+                  and (o.get("node") in idle or (o.get("plan") or {}).get("node") in idle
+                       or any(n in ns and eligible(o, n, ns[n]) for n in idle)))
+                 or (o["state"] == "stopped" and o.get("pin") in idle))]
+
+
+def deps_of(task, tasks, ns):
+    return list(task.get("after", [])) + idle_blockers(task, tasks, ns)
+
+
 def remaining_h(task, node):
     """Hours left for a running job (scripts/eta.py on its node, the same estimate the dashboard shows):
     training = steps left x measured time per step + the steps after training; otherwise the planning
@@ -206,7 +242,7 @@ def remaining_h(task, node):
 def plan(q, ns, now):
     """List scheduling with reservations. Returns {job: (node, start, finish, note)}."""
     busy = {n: {} for n in ns}           # node -> slot -> [(start, end)] reserved
-    mem = {n: [] for n in ns}            # node -> [(mem_gb, end)]
+    mem = {n: [] for n in ns}            # node -> [(mem_gb, start, end)]
     finish = {}
     for t in q["tasks"]:
         if t["state"] == "running":
@@ -214,10 +250,10 @@ def plan(q, ns, now):
             end = now + 3600 * t.get("remaining_h", 1)
             slot = t.get("slot", "gpu")
             if t.get("trained"):  # training is over; its tail (merge, GGUF, upload) leaves the GPU free
-                mem[n].append((t.get("tail_mem_gb", 30), end))
+                mem[n].append((t.get("tail_mem_gb", 30), now, end))
             else:
                 busy[n].setdefault(slot, []).append((now, end))
-                mem[n].append((t.get("mem_gb", 0), end))
+                mem[n].append((t.get("mem_gb", 0), now, end))
             finish[t["id"]] = end
         elif t["state"] == "done":
             finish[t["id"]] = now
@@ -228,22 +264,23 @@ def plan(q, ns, now):
     while todo and progress:
         progress = False
         for t in list(todo):
-            if all(d in finish or d in {o["id"] for o in order} for d in t.get("after", [])):
+            if all(d in finish or d in {o["id"] for o in order} for d in deps_of(t, q["tasks"], ns)):
                 order.append(t)
                 todo.remove(t)
                 progress = True
     for t in todo:  # waits for something that is neither running, done nor planned (e.g. a stopped job)
-        deps = t.get("after", [])
+        deps = deps_of(t, q["tasks"], ns)
         out[t["id"]] = (None, None, None, "waits for " + ", ".join(d for d in deps if d not in finish))
     for t in order:
-        deps = t.get("after", [])
+        deps = deps_of(t, q["tasks"], ns)
         if any(d not in finish for d in deps):
             out[t["id"]] = (None, None, None, "waits for " + ", ".join(d for d in deps if d not in finish))
             continue
         ready_at = max([finish[d] for d in deps] + [now])
         best = None
         for n, node in ns.items():
-            if not eligible(t, n, node) or (node.get("_unreachable")):
+            # paused_nodes (queue.json): the user took the machine out of service; nothing new starts there
+            if not eligible(t, n, node) or node.get("_unreachable") or n in q.get("paused_nodes", []):
                 continue
             slot = t.get("slot", "gpu")
             dl = 0 if node.get("_has", {}).get(t["id"], True) else DOWNLOAD_H * 3600
@@ -258,7 +295,8 @@ def plan(q, ns, now):
                 for b0, b1 in sorted(busy[n].get(slot, [])):  # fill a gap before a later reservation if it fits
                     if start < b1 and start + dur > b0:
                         start = b1
-                used = [(g, e) for g, e in mem[n] if e > start]
+                # only reservations that overlap this job's run count (not ones that start after it ends)
+                used = [(g, e) for g, b, e in mem[n] if e > start and b < start + dur]
                 if used and sum(g for g, _ in used) + t.get("mem_gb", 0) > budget:
                     start = min(e for _, e in used)
                 if start == s0:
@@ -272,15 +310,44 @@ def plan(q, ns, now):
         n, start, end, _ = best
         slot = t.get("slot", "gpu")
         busy[n].setdefault(slot, []).append((start, end))
-        mem[n].append((t.get("mem_gb", 0), end))
+        mem[n].append((t.get("mem_gb", 0), start, end))
         finish[t["id"]] = end
         out[t["id"]] = best
     return out
 
 
 # --- one cycle --------------------------------------------------------------------------------
+def merge_write(q, start, mtime):
+    """Write the queue without losing edits made to the file while this cycle ran (a cycle can spend an hour
+    copying files): if the file changed, start from it and replay only what this cycle changed, field by field."""
+    if QUEUE.stat().st_mtime != mtime:
+        disk = json.loads(QUEUE.read_text())
+        for kind in ("tasks", "downloads"):
+            was = {t["id"]: t for t in start.get(kind, [])}
+            mine = {t["id"]: t for t in q.get(kind, [])}
+            for t in disk.get(kind, []):
+                a, b = was.get(t["id"], {}), mine.get(t["id"])
+                if b is None:
+                    continue
+                for k in set(a) | set(b):
+                    if a.get(k) != b.get(k):
+                        if k in b:
+                            t[k] = b[k]
+                        else:
+                            t.pop(k, None)
+        for k in ("updated", "epoch", "down"):
+            if k in q:
+                disk[k] = q[k]
+        q = disk
+        log("queue file was edited during this cycle: merged")
+    QUEUE.write_text(json.dumps(q, indent=1))
+    return q
+
+
 def cycle(dry=False):
+    mtime = QUEUE.stat().st_mtime
     q = json.loads(QUEUE.read_text())
+    start = json.loads(json.dumps(q))
     ns = nodes()
     now = time.time()
     by_id = {t["id"]: t for t in q["tasks"]}
@@ -293,7 +360,7 @@ def cycle(dry=False):
         if act is None:
             node["_unreachable"] = True
             down = q.setdefault("down", {}).setdefault(t["node"], now)
-            if t in q["tasks"] and now - down > FAILOVER_S and not dry and mesh.confirm_down(t["node"], ns):
+            if t in q["tasks"] and now - down > failover_s() and not dry and mesh.confirm_down(t["node"], ns):
                 # its machine is gone: run it elsewhere from the newest copied checkpoint
                 log(f"{t['id']}: {t['node']} unreachable for {(now - down) / 60:.0f} min; moving it")
                 alert(f"{t['id']} moved: {node['label'].split(' (')[0]} is not answering",
@@ -342,7 +409,8 @@ def cycle(dry=False):
     # 1a. finished evaluations: keep their headline scores in the state (it reaches every manager, and the
     # public page shows them). Fine-tune and untouched base, from runs/eval/v0.1-<model>-<variant>/report.json.
     for t in q["tasks"]:
-        if t["id"].startswith("eval-") and t["state"] == "done" and "scores" not in t and t.get("node") in ns:
+        is_eval = t["id"].startswith("eval-") or t.get("eval_models")  # release-ultra evaluates inside its release
+        if is_eval and t["state"] == "done" and "scores" not in t and t.get("node") in ns:
             got = eval_scores(ns[t["node"]], t.get("eval_models") or [t["id"][5:]])
             if got:
                 t["scores"] = got
@@ -396,7 +464,7 @@ def cycle(dry=False):
                         busy_dl.add(n)
             t["plan"]["note"] = "downloading its model" if n in busy_dl else "needs a model download"
             continue
-        if start > now + 60 or any(by_id[d]["state"] != "done" for d in t.get("after", [])):
+        if start > now + 60 or any(by_id[d]["state"] != "done" for d in deps_of(t, q["tasks"], ns)):
             continue
         log(f"start {t['id']} on {n} (planned finish {t['plan']['finish']})")
         if dry:
@@ -415,7 +483,7 @@ def cycle(dry=False):
         t.pop("plan", None)
     q["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
     if not dry:
-        QUEUE.write_text(json.dumps(q, indent=1))
+        q = merge_write(q, start, mtime)
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({
         "updated": q["updated"], "leader": mesh.me(), "epoch": q.get("epoch", 0),
