@@ -678,7 +678,8 @@ CSS = """
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--fg);font:clamp(13px,0.35vw + 11px,15px)/1.45 system-ui,sans-serif;overflow-x:hidden}
 header{padding:12px var(--gap);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 16px;
-justify-content:space-between;align-items:baseline}
+justify-content:space-between;align-items:baseline;position:sticky;top:0;z-index:20;background:var(--bg)}
+html{scroll-padding-top:64px}
 h1{font-size:clamp(16px,1vw + 12px,20px);margin:0}
 h2{font-size:.86em;margin:0 0 10px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:var(--gap);padding:var(--gap);
@@ -972,9 +973,9 @@ def render(s):
         parts.append(card("Lab (isolated network)", f'<div class="big">{up}/{len(lb)} containers up</div>'
                           + "".join(f'<div class="muted">{e(n)}: {e(st)}</div>' for n, st in lb)))
     # Logs
-    logs = "".join(f'<h2 style="margin-top:10px">{e(k)}</h2><pre>{e(chr(10).join(v))}</pre>' for k, v in s["logs"].items())
+    logs = "".join(f'<h2 style="margin-top:10px">{e(k)}</h2><pre class="log">{e(chr(10).join(v))}</pre>' for k, v in s["logs"].items())
     parts.append(card("Recent log lines", logs, wide=True))
-    return f'''<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    return f'''<!doctype html><html><head><meta charset="utf-8">{ui_meta()}<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Flipper LLM jobs</title><style>{CSS}{CHART_CSS}</style></head>
 <body><header><h1>Flipper One LLM jobs</h1><span class="muted"><a href="/models">model plan</a> · <a href="/evals">evaluations</a> · updated {e(s["time"])} · refreshes every 30 s</span></header>
 <main>{"".join(parts + ([inc] if inc else []))}</main>{CHART_JS}{REFRESH_JS}</body></html>'''
@@ -984,28 +985,79 @@ def render(s):
 import threading  # noqa: E402
 
 # Live refresh without reloading: every 30 s fetch the page and swap <main> + the header line in
-# place, so the scroll position, open <details> and any text selection stay put (a meta refresh
-# reloads the page and can jump back to the top). Falls back to a plain reload if the fetch fails.
+# place. The element at the top of the view stays at the same spot on screen (not just the same scroll
+# offset, which drifts when something above it grows or shrinks), and open <details> and any text
+# selection stay put. A real reload (F5, the browser reopening the tab) restores the scroll position and
+# the open <details> from sessionStorage once the charts have drawn.
 REFRESH_JS = """<script>
 (function(){
+  var K='dash:'+location.pathname;
+  try{ history.scrollRestoration='manual'; }catch(e){}
   function key(d,i){var s=d.querySelector('summary');return (s?s.textContent.trim():'')+'#'+i;}
+  function marks(){return document.querySelectorAll('main h1, main h2, main h3, main summary, main tr, main canvas, main svg, main .card, main p');}
+  function sig(el){return el.id?'#'+el.id:el.tagName+':'+el.textContent.trim().replace(/\\s+/g,' ').slice(0,80);}
+  function anchor(){  // the first element in view, by identity (id, or tag + text) and occurrence
+    var e=marks(),seen={};
+    for(var i=0;i<e.length;i++){var g=sig(e[i]);seen[g]=(seen[g]||0)+1;var r=e[i].getBoundingClientRect();
+      if(r.height&&r.bottom>0)return {sig:g,k:seen[g],i:i,n:e.length,top:r.top};}
+    return null;}
+  function find(a){var e=marks(),seen={};
+    for(var i=0;i<e.length;i++){var g=sig(e[i]);seen[g]=(seen[g]||0)+1;if(g===a.sig&&seen[g]===a.k)return e[i];}
+    return e.length===a.n?e[a.i]:null;}
+  function openState(){var o={};document.querySelectorAll('main details').forEach(function(d,i){o[key(d,i)]=d.open;});return o;}
+  function applyOpen(o){document.querySelectorAll('main details').forEach(function(d,i){var k=key(d,i);if(k in o)d.open=o[k];});}
+  // boxes that scroll on their own (log <pre>s, wide tables): keyed by their order on the page, which
+  // refreshes keep. One that was scrolled to its end stays at the end as lines arrive (follow the log);
+  // a log box seen for the first time starts at its end.
+  function boxes(){return document.querySelectorAll('main pre, main .tw');}
+  function innerState(){var o=[];boxes().forEach(function(el){
+    var can=el.scrollHeight>el.clientHeight+1;
+    o.push({t:el.scrollTop,l:el.scrollLeft,end:(can||el.classList.contains('log'))&&el.scrollHeight-el.scrollTop-el.clientHeight<6});});return o;}
+  function applyInner(o){boxes().forEach(function(el,i){var v=o&&o[i];
+    if(v){el.scrollLeft=v.l;el.scrollTop=v.end?el.scrollHeight:v.t;}
+    else if(el.classList.contains('log'))el.scrollTop=el.scrollHeight;});}
+  function atEnd(){return document.documentElement.scrollHeight-scrollY-innerHeight<6 && scrollY>0;}
+  function save(){try{sessionStorage.setItem(K,JSON.stringify({x:scrollX,y:scrollY,a:anchor(),open:openState(),inner:innerState(),end:atEnd()}));}catch(e){}}
+  function back(st){
+    if(st.inner) applyInner(st.inner);
+    if(st.end){ window.scrollTo(st.x, document.documentElement.scrollHeight); return; }  // following the page's end
+    var el=st.a&&find(st.a);
+    if(el) window.scrollBy(0, el.getBoundingClientRect().top-st.a.top);
+    else window.scrollTo(st.x, st.y);
+  }
   async function tick(){
     if(document.hidden) return;
     var sel=window.getSelection(); if(sel && String(sel).length) return;  // don't clobber a selection
     try{
       var r=await fetch(location.href,{cache:'no-store'}); if(!r.ok) return;
       var doc=new DOMParser().parseFromString(await r.text(),'text/html');
-      var open={}; document.querySelectorAll('main details').forEach(function(d,i){open[key(d,i)]=d.open;});
-      var x=window.scrollX, y=window.scrollY;
+      // the page script changed since this tab loaded: reload once to run the new one (position kept)
+      var v=document.querySelector('meta[name=ui-version]'), nv=doc.querySelector('meta[name=ui-version]');
+      if(nv && (!v || v.content!==nv.content)){ save(); location.reload(); return; }
+      var st={x:scrollX,y:scrollY,a:anchor(),inner:innerState(),end:atEnd()}, open=openState();
       var m=document.querySelector('main'), nm=doc.querySelector('main');
       var h=document.querySelector('header .muted'), nh=doc.querySelector('header .muted');
       if(m && nm){ m.replaceWith(nm); }
       if(h && nh){ h.replaceWith(nh); }
-      document.querySelectorAll('main details').forEach(function(d,i){var k=key(d,i); if(k in open) d.open=open[k];});
+      applyOpen(open);
       if(window.initCharts) window.initCharts(document.querySelector('main'));
-      window.scrollTo(x,y);
+      back(st);
+      requestAnimationFrame(function(){ back(st); save(); });  // again after layout settles
     }catch(e){}
   }
+  // reload: put the view back where it was, after the charts have drawn
+  function restore(){
+    if(location.hash){ applyInner(null); return; }
+    var st; try{ st=JSON.parse(sessionStorage.getItem(K)||'null'); }catch(e){}
+    if(!st){ applyInner(null); return; }
+    if(st.open) applyOpen(st.open);
+    back(st); requestAnimationFrame(function(){ back(st); });
+    setTimeout(function(){ back(st); }, 400);
+  }
+  if(document.readyState==='complete') restore(); else window.addEventListener('load', restore);
+  var t; document.addEventListener('scroll',function(){clearTimeout(t);t=setTimeout(save,200);},{passive:true,capture:true});  // page and boxes
+  document.addEventListener('toggle',function(){save();},true);
+  window.addEventListener('pagehide',save);
   setInterval(tick,30000);
   document.addEventListener('visibilitychange',function(){if(!document.hidden) tick();});
 })();
@@ -1417,7 +1469,7 @@ def render_job(s, name, machine="local"):
         srv = ROOT / f"logs/bench_srv_{d.get('current')}.log"
         if srv.exists():
             tail = [l for l in srv.read_text(errors="replace").splitlines()[-12:] if l.strip()]
-            body += card(f"Server log: {d.get('current')}", f"<pre>{e(chr(10).join(tail))}</pre>", wide=True)
+            body += card(f"Server log: {d.get('current')}", f'<pre class="log">{e(chr(10).join(tail))}</pre>', wide=True)
     elif name == "compare8gb":
         reps = []
         for m in ("e2b-q8", "e4b-q4"):
@@ -1440,7 +1492,7 @@ def render_job(s, name, machine="local"):
     noise = re.compile(r"slot (print_timing|update_slots|launch_slot|release)|srv\s+log_server|^\s*$")
     lines = [l for l in lines if not noise.search(l)]
     body += card(f"Log: last {min(300, len(lines))} lines of logs/jobs/{name}.log",
-                 f"<pre>{e(chr(10).join(lines[-300:]))}</pre>", wide=True)
+                 f'<pre class="log">{e(chr(10).join(lines[-300:]))}</pre>', wide=True)
     return render_page(f"{name}: Flipper LLM jobs", body, back=True)
 
 
@@ -1514,9 +1566,16 @@ def render_models():
     return render_page("Model plan: Flipper One assistant", body, back=True)
 
 
+def ui_meta():
+    """Version of the page scripts: a tab whose refresh sees another version reloads once (REFRESH_JS)."""
+    import hashlib
+    v = hashlib.sha256((CSS + CHART_CSS + CHART_JS + REFRESH_JS).encode()).hexdigest()[:12]
+    return f'<meta name="ui-version" content="{v}">'
+
+
 def render_page(title, body, back=False):
     nav = '<a href="/">all jobs</a> | ' if back else ""
-    return ('<!doctype html><html><head><meta charset="utf-8">'
+    return ('<!doctype html><html><head><meta charset="utf-8">' + ui_meta() +
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             f'<title>{e(title)}</title>'
             f'<style>{CSS}{CHART_CSS}</style></head>'
@@ -1582,7 +1641,7 @@ def main():
     threading.Thread(target=sampler, daemon=True).start()
     threading.Thread(target=mirror_loop, daemon=True).start()
     addrs = []
-    for b in a.bind.split(","):
+    for b in a.bind.replace("\\", "").split(","):  # a unit file once passed "127.0.0.1\\,tailnet"
         if b == "tailnet":
             ip = sh("tailscale", "ip", "-4").strip().splitlines()
             if ip:

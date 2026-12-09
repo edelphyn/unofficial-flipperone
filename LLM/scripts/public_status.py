@@ -195,7 +195,21 @@ var upd="{updated}";
 function tick(){{var t=new Date(upd);if(isNaN(t))return;var s=Math.max(0,Math.round((Date.now()-t)/1000)),m=Math.round(s/60);
 document.getElementById("upd").textContent=(s<60?s+" s ago":m<120?m+" min ago":Math.round(m/60)+" h ago")+" ("+t.toLocaleString()+")";}}
 function td(text,cls){{var c=document.createElement("td");if(cls)c.className=cls;if(text!=null)c.textContent=text;return c;}}
+// keep the view still: the row at the top of the screen stays at the same spot through updates and reloads
+var K="pub:"+location.pathname,t0=Date.now();
+try{{history.scrollRestoration="manual";}}catch(e){{}}
+function marks(){{return document.querySelectorAll("main h1, main .sum, #tbl tr, main p");}}
+function sig(el){{return el.tagName+":"+((el.cells&&el.cells[0]?el.cells[0]:el).textContent.trim().slice(0,80));}}
+function anchor(){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;var r=e[i].getBoundingClientRect();if(r.height&&r.bottom>0)return {{sig:g,k:seen[g],top:r.top}};}}return null;}}
+function find(a){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;if(g===a.sig&&seen[g]===a.k)return e[i];}}return null;}}
+function back(st){{var el=st.a&&find(st.a);if(el)window.scrollBy(0,el.getBoundingClientRect().top-st.a.top);else window.scrollTo(st.x,st.y);}}
+function save(){{try{{sessionStorage.setItem(K,JSON.stringify({{x:scrollX,y:scrollY,a:anchor()}}));}}catch(e){{}}}}
+var stT;addEventListener("scroll",function(){{clearTimeout(stT);stT=setTimeout(save,200);}},{{passive:true}});
+addEventListener("pagehide",save);
+var restoreSt=null;try{{if(!location.hash)restoreSt=JSON.parse(sessionStorage.getItem(K)||"null");}}catch(e){{}}
+if(restoreSt){{back(restoreSt);addEventListener("load",function(){{back(restoreSt);}});}}
 function draw(d){{
+ var st=(restoreSt&&Date.now()-t0<3000)?restoreSt:{{x:scrollX,y:scrollY,a:anchor()}};restoreSt=null;
  upd=d.updated_utc;
  document.getElementById("rel").textContent=d.released+" / "+d.total;
  document.getElementById("busy").textContent=d.machines_busy+" / "+d.machines;
@@ -212,6 +226,7 @@ function draw(d){{
   head.parentNode.appendChild(tr);
  }});
  tick();
+ back(st);save();
 }}
 var live=false,lastLive=0,n=0;
 var shown=null;
