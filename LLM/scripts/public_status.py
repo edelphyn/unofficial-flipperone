@@ -70,27 +70,62 @@ def about(hours):
     return f"about {round(hours / 24)} days"
 
 
+# Delphyn v0.2 (user, 2026-12-09): data preparation first; each step lists the queue jobs that do it
+V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
+             ("Build the knowledge packs (search index)", ["v02-packs"]),
+             ("Embed the knowledge packs (vector search)", ["v02-embed"]),
+             ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
+             ("Generate and check the training data", ["v02-gen"])]
+
+
+def prog_of(p):
+    """0..1 from a queue job's progress text ("step 3/10", "sources 4/36"), or None."""
+    p = p or ""
+    try:
+        if p.startswith("step ") and "/" in p:
+            a, b = p[5:].split("/", 1)
+            return int(a) / max(1, int(b))
+        if p.split() and "/" in p.split()[-1]:
+            a, b = p.split()[-1].split("/")
+            return int(a) / max(1, int(b))
+    except ValueError:
+        pass
+    return None
+
+
+def v02_rows(tasks, now):
+    rows = []
+    for step, jobs in V02_STEPS:
+        ts = [tasks.get(j) for j in jobs]
+        cur = next((t for t in ts if t and t["state"] != "done"), None)
+        if all(t is None for t in ts):
+            stage, prog, left = "Not started", None, None
+        elif cur is None:
+            stage, prog, left = "Done", 1.0, None
+        else:
+            stage = {"running": "In progress", "pending": "Queued", "stopped": "Paused",
+                     "cancelled": "Cancelled"}.get(cur["state"], cur["state"])
+            prog = prog_of(cur.get("progress")) if cur["state"] == "running" else None
+            fin = (cur.get("plan") or {}).get("finish_ts")
+            left = cur.get("remaining_h") if cur["state"] == "running" else ((fin - now) / 3600 if fin else None)
+        rows.append({"step": step, "stage": stage, "progress": None if prog is None else round(prog, 3),
+                     "time_left": about(left)})
+    return rows
+
+
 def stage_of(job, t, now):
     """(stage text, progress 0..1 or None, hours left or None) for one queue job."""
     if t is None or t["state"] == "done":
         return None
     kind = ("NPU conversion" if job.startswith("rkllm") else "NPU file upload" if job.startswith("npu-upload")
             else "Fine-tuning")
-    prog = None
-    p = t.get("progress") or ""
-    if p.startswith("step ") and "/" in p:
-        a, b = p[5:].split("/", 1)
-        prog = int(a) / max(1, int(b))
-    elif p.split() and "/" in p.split()[-1]:
-        try:
-            a, b = p.split()[-1].split("/")
-            prog = int(a) / max(1, int(b))
-        except ValueError:
-            pass
+    prog = prog_of(t.get("progress"))
     if t["state"] == "running":
         return kind, prog, t.get("remaining_h")
     if t["state"] == "stopped":
         return f"{kind} (paused)", None, None
+    if t["state"] == "cancelled":  # e.g. the Rockchip (NPU) builds, postponed by the user on 2026-12-09
+        return "Postponed to a later release", None, None
     fin = (t.get("plan") or {}).get("finish_ts")
     return f"{kind} queued", None, (fin - now) / 3600 if fin else None
 
@@ -144,7 +179,8 @@ def build(tasks=None):
     busy = {("mac" if t.get("node") in ("mac", "mac-host") else t.get("node")) for t in tasks.values()
             if t["state"] == "running" and t.get("node")}
     rows = []
-    for repo, tier, variant, base, jobs in MODELS:
+    for repo, tier, variant, base, jobs, *more in MODELS:
+        release = more[0] if more else "v0.1"  # a 6th entry names the release (v0.2 models)
         st, ends = None, []
         for j in jobs:
             cur = stage_of(j, tasks.get(j), now)
@@ -157,17 +193,17 @@ def build(tasks=None):
         rows.append({"model": f"Delphyn {tier}" + (f" {variant}" if variant else ""), "memory": MEMORY[tier],
                      "base": base, "stage": stage, "eval": eval_of(base, tasks, repo),
                      "progress": None if prog is None else round(prog, 3), "time_left": about(left),
-                     "link": HF + repo})
+                     "link": HF + repo, "release": release})
     done = sum(r["stage"] == "Released" for r in rows)
-    status = {"release": "v0.1", "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+    status = {"release": "v0.1", "releases": sorted({r["release"] for r in rows}), "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
               "released": done, "total": len(rows), "machines": PHYSICAL, "machines_busy": len(busy),
-              "models": rows}
+              "models": rows, "v02": v02_rows(tasks, now)}
     return status
 
 
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<title>Delphyn v0.1 · training status</title>
+<title>Delphyn · training status</title>
 <style>
 :root{{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e5e5ea;--bar:#2f6fde;--ok:#1f8a4c}}
 @media(prefers-color-scheme:dark){{:root{{--bg:#111214;--fg:#f2f2f4;--mut:#9a9aa2;--line:#2a2b30;--bar:#6aa0ff;--ok:#4cc27e}}}}
@@ -181,13 +217,18 @@ th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut
 .done .fill{{background:var(--ok)}} #live.on{{color:#e5243b;font-weight:600}} #live.on .dot{{display:inline-block;width:8px;height:8px;margin:0 2px 1px 0;border-radius:50%;background:#e5243b;vertical-align:middle;animation:pulse 2s ease-in-out infinite}} @keyframes pulse{{0%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,.6)}} 50%{{opacity:.35}} 70%{{box-shadow:0 0 0 7px rgba(229,36,59,0)}} 100%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,0)}}}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
 .ev{{font-size:13px}} @media(max-width:600px){{.hide{{display:none}}}}
 </style></head><body><main>
-<h1>Delphyn v0.1 · training status</h1>
+<h1>Delphyn · training status</h1>
 <div class=mut>Computers on flying dolphins. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
+<h2 style="font-size:19px;margin:22px 0 4px">Delphyn v0.2 · data preparation</h2>
+<div class=mut style="margin-bottom:8px">The next release: public knowledge packs the models search, phishing and malware checks, coding, and log and radio-data analysis.</div>
+<table id=tbl2><tr><th>Step</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
+{v02rows}</table>
+<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
 <div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div>
 <div><b id=busy>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
-<table id=tbl><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
+<table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
 {rows}</table>
-<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
+<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Release: the Delphyn release a model belongs to (v0.1 now; v0.2 models appear as they start). Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
 </main><script>
 (function(){{
 var LIVE="https://live.m3t0s1m-hpc.com/status.json";
@@ -198,7 +239,7 @@ function td(text,cls){{var c=document.createElement("td");if(cls)c.className=cls
 // keep the view still: the row at the top of the screen stays at the same spot through updates and reloads
 var K="pub:"+location.pathname,t0=Date.now();
 try{{history.scrollRestoration="manual";}}catch(e){{}}
-function marks(){{return document.querySelectorAll("main h1, main .sum, #tbl tr, main p");}}
+function marks(){{return document.querySelectorAll("main h1, main h2, main .sum, #tbl tr, #tbl2 tr, main p");}}
 function sig(el){{return el.tagName+":"+((el.cells&&el.cells[0]?el.cells[0]:el).textContent.trim().slice(0,80));}}
 function anchor(){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;var r=e[i].getBoundingClientRect();if(r.height&&r.bottom>0)return {{sig:g,k:seen[g],top:r.top}};}}return null;}}
 function find(a){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;if(g===a.sig&&seen[g]===a.k)return e[i];}}return null;}}
@@ -217,7 +258,7 @@ function draw(d){{
  while(tb.rows.length>1)tb.deleteRow(1);
  d.models.forEach(function(r){{
   var rel=r.stage==="Released",tr=document.createElement("tr"),a=document.createElement("a"),c0=td();
-  a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);tr.appendChild(c0);
+  a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);tr.appendChild(c0);tr.appendChild(td(r.release||"v0.1","mut"));
   tr.appendChild(td(r.memory,"hide"));tr.appendChild(td(r.base,"hide"));tr.appendChild(td(r.stage,rel?"rel":""));
   var pc=td();
   if(r.progress!=null){{var tr2=document.createElement("div"),f=document.createElement("div");tr2.className="track"+(rel?" done":"");
@@ -225,6 +266,12 @@ function draw(d){{
   tr.appendChild(pc);tr.appendChild(td(r.time_left||(rel?"":"\u2014"),"mut"));tr.appendChild(td(r.eval||"","mut ev"));
   head.parentNode.appendChild(tr);
  }});
+ var t2=document.getElementById("tbl2");
+ if(t2&&d.v02){{var h2=t2.rows[0];while(t2.rows.length>1)t2.deleteRow(1);
+  d.v02.forEach(function(r){{var tr=document.createElement("tr"),dn=r.stage==="Done";tr.appendChild(td(r.step));tr.appendChild(td(r.stage,dn?"rel":""));
+   var pc=td();if(r.progress!=null){{var b=document.createElement("div"),f=document.createElement("div");b.className="track"+(dn?" done":"");
+    f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";b.appendChild(f);pc.appendChild(b);}}
+   tr.appendChild(pc);tr.appendChild(td(r.time_left||(dn?"":"\u2014"),"mut"));h2.parentNode.appendChild(tr);}});}}
  tick();
  back(st);save();
 }}
@@ -254,11 +301,18 @@ def render(s):
         rel = r["stage"] == "Released"
         bar = "" if r["progress"] is None else (
             f'<div class="track{" done" if rel else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
-        rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a></td><td class=hide>{e(r["memory"])}</td>'
+        rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a></td><td class=mut>{e(r.get("release", "v0.1"))}</td><td class=hide>{e(r["memory"])}</td>'
                  f'<td class=hide>{e(r["base"])}</td><td{" class=rel" if rel else ""}>{e(r["stage"])}</td>'
                  f'<td>{bar}</td><td class=mut>{e(r["time_left"] or ("—" if not rel else ""))}</td><td class="mut ev">{e(r["eval"])}</td></tr>\n')
+    v02rows = ""
+    for r in s.get("v02", []):
+        dn = r["stage"] == "Done"
+        bar = "" if r["progress"] is None else (
+            f'<div class="track{" done" if dn else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
+        v02rows += (f'<tr><td>{e(r["step"])}</td><td{" class=rel" if dn else ""}>{e(r["stage"])}</td><td>{bar}</td>'
+                    f'<td class=mut>{e(r["time_left"] or ("" if dn else "—"))}</td></tr>\n')
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],
-                       busy=s["machines_busy"], machines=s["machines"], rows=rows)
+                       busy=s["machines_busy"], machines=s["machines"], rows=rows, v02rows=v02rows)
 
 
 REPO = ROOT / "runs/public/repo"
