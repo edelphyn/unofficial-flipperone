@@ -6,7 +6,7 @@ Indian = Mistral Small 4).
   1. wait     (only with --wait-v01) until all 12 Delphyn Flipper One models are complete on the Hub;
               then --before runs (pauses the Mac's Linux VM, so the model gets the memory)
   2. weights  the base model (pinned revision) in models/<base>
-  3. train    train_ultra.py: LoRA, HARD 2-hour cap on training time (user 2026-12-05, every Ultra model)
+  3. train    train_ultra.py: LoRA, full schedule, no time cap (v0.2, user 2026-12-09; v0.1 had a 2-hour cap)
   4. merge    merge_ultra.py --verify: adapters into the original safetensors, checked against MLX
   5. gguf     BF16 -> importance matrix -> 4-bit (IQ4_XS; gpt-oss: its MXFP4 experts as shipped), sized for an
               80 GB Tiiny (file + cache + OS), KL divergence from BF16 measured; split into <50 GB parts
@@ -134,7 +134,7 @@ def weights():
 
 # --- 3./4. train and merge -----------------------------------------------------------------------
 def train():
-    R.sh([PY, "scripts/train_ultra.py", "--model", KEY, "--max-hours", "2"], f"{KEY}-train")
+    R.sh([PY, "scripts/train_ultra.py", "--model", KEY], f"{KEY}-train")  # no time cap (v0.2, user 2026-12-09)
     return (RUN / "DONE").exists()
 
 
@@ -270,7 +270,7 @@ def files_section():
         lines += [f"Measured against the unquantized weights on held-out Flipper One text: mean KL divergence "
                   f"{qi['mean_kld']:.4f}, same top token {qi['same_top_p']:.1f}%.", ""]
     lines += ["## Training run", "",
-              f"- Training time: {meta['used_s'] / 60:.0f} minutes (cap: {meta['budget_s'] / 60:.0f} minutes)",
+              f"- Training time: {meta['used_s'] / 60:.0f} minutes" + (f" (cap: {meta['budget_s'] / 60:.0f} minutes)" if meta.get('budget_s') else " (full schedule, no time cap)"),
               f"- Steps: {tr['step']} (about 16K tokens each); stop: {tr.get('stop_reason') or 'n/a'}",
               f"- Held-out loss: {base_eval:.3f} before, {tr['eval_loss']:.3f} after", ""]
     res = {}

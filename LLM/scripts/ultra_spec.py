@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The three Delphyn Ultra models (80 GB machines such as a Tiiny; not Flipper One tiers), user 2026-12-07.
 
-Each is a LoRA fine-tune on the Mac with MLX under the same HARD 2-hour training cap, released and
-evaluated (fine-tune vs its untouched base, quantized the same way) as part of v0.1:
+Each is a LoRA fine-tune with MLX, released and evaluated (fine-tune vs its untouched base, quantized the same
+way). v0.1 capped training at 2 hours; v0.2 trains the full schedule with no time cap (user 2026-12-09):
 
   Atlantic  Laguna S 2.1 (Poolside)    118B MoE, ~8B active   bf16 -> IQ4_XS (imatrix)
   Pacific   gpt-oss-120b (OpenAI)      117B MoE, ~5B active   MXFP4 experts kept as shipped -> MXFP4_MOE

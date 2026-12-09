@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """LoRA fine-tune of a Delphyn Ultra model (ultra_spec.py: Atlantic = Laguna S 2.1, Pacific = gpt-oss-120b,
-Indian = Mistral Small 4) on a Mac with MLX, with a HARD time cap.
+Indian = Mistral Small 4) on a Mac with MLX.
 
-Delphyn Ultra trains for at most --max-hours (2 h, user 2026-12-05) of training time, never more:
+v0.2 (user 2026-12-09): no time cap by default. Every model trains its full schedule (one pass over its
+data sample, the cosine schedule sized to that), the same as the full v0.1 runs.
+
+Optional --max-hours (v0.1 used 2 h for every Ultra) caps the training time instead:
   * the clock is the time spent in training steps, and it is saved after every step, so a crash and
     restart continue with whatever is left of the 2 hours (they never start a new 2 hours);
   * no step starts unless the time left covers a typical step, so the cap holds to within the
@@ -119,7 +122,7 @@ class Clock:
         return t[len(t) // 2] if t else 0.0
 
     def left(self):
-        return self.budget - self.used
+        return self.budget - self.used if self.budget else float("inf")
 
 
 def sink_free_sdpa(orig):
@@ -196,7 +199,8 @@ def main():
     ap.add_argument("--base")
     ap.add_argument("--data")
     ap.add_argument("--out")
-    ap.add_argument("--max-hours", type=float, default=2.0, help="HARD cap on training time (default 2 h)")
+    ap.add_argument("--max-hours", type=float, default=None,
+                    help="optional cap on training time (default: none, the full schedule; v0.2, user 2026-12-09)")
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--alpha", type=float, default=32)
     ap.add_argument("--lr", type=float, default=5e-5)
@@ -211,7 +215,6 @@ def main():
     if sys.platform != "darwin":  # unified memory (the Spark): freed buffers go back to the system, not MLX's cache
         mx.set_cache_limit(4 << 30)
     LOSS_CHUNK["n"] = a.loss_chunk
-    assert a.max_hours <= 2.0, "Delphyn Ultra is capped at 2 hours of training"
     sp = ultra_spec.spec(a.model)
     a.base, a.data, a.out = a.base or str(sp["base_path"]), a.data or str(sp["tokens"]), a.out or str(sp["run_path"])
     keys = sp["keys"]
@@ -271,7 +274,7 @@ def main():
     grad_checkpoint(model.layers[0])  # recompute each block in backward (all blocks share the class)
     model.train()
 
-    clock = Clock(out / "timebox.json", a.max_hours * 3600)
+    clock = Clock(out / "timebox.json", a.max_hours * 3600 if a.max_hours else None)
     state_f = out / "train_state.json"
     st = json.loads(state_f.read_text()) if state_f.exists() else {"step": 0, "cursor": 0}
     order = list(range(len(train_set)))
@@ -280,6 +283,8 @@ def main():
     avg_len = meta["train_tokens"] / max(1, meta["train_examples"])
     accum = max(1, round(a.batch_tokens / avg_len))
     metrics = (out / "metrics.jsonl").open("a")
+    if clock.budget is None and not clock.planned_steps:  # no cap: one full pass, the schedule sized to it
+        clock.planned_steps = math.ceil(len(order) / accum)
 
     opt = optim.AdamW(learning_rate=a.lr, weight_decay=0.0)
     if (out / "optimizer.safetensors").exists():
@@ -301,24 +306,25 @@ def main():
         (out / "status.json").write_text(json.dumps({
             "phase": "done" if final else ("training" if not STOP["requested"] else "stopping"),
             "step": st["step"], "max_steps": clock.planned_steps or 0,
-            "progress": round(min(1.0, clock.used / clock.budget), 4), "loss": st.get("loss"),
+            "progress": round(min(1.0, clock.used / clock.budget if clock.budget else st["step"] / max(1, clock.planned_steps or 1)), 4), "loss": st.get("loss"),
             "eval_loss": st.get("eval_loss"), "minutes_used": round(clock.used / 60, 1),
-            "minutes_cap": round(clock.budget / 60, 1), "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "minutes_cap": round(clock.budget / 60, 1) if clock.budget else None, "updated": time.strftime("%Y-%m-%d %H:%M:%S"),
             "stop_reason": st.get("stop_reason")}, indent=1))
 
     last_save = time.time()
-    print(f"[ultra-train] {accum} examples per step (~{accum * avg_len:.0f} tokens); training budget "
-          f"{clock.left() / 60:.1f} of {clock.budget / 60:.0f} min left", flush=True)
+    print(f"[ultra-train] {accum} examples per step (~{accum * avg_len:.0f} tokens); " + (
+        f"training budget {clock.left() / 60:.1f} of {clock.budget / 60:.0f} min left" if clock.budget else
+        f"no time cap: full schedule of {clock.planned_steps} steps"), flush=True)
     while True:
         if STOP["requested"]:
-            st["stop_reason"] = "stopped by hand (resume = start again; the 2-hour clock continues)"
+            st["stop_reason"] = "stopped by hand (resume = start again" + ("; the time cap continues)" if clock.budget else ")")
             break
         typical = clock.typical()
-        if clock.left() <= 0 or (typical and clock.left() < typical):
+        if clock.budget and (clock.left() <= 0 or (typical and clock.left() < typical)):
             st["stop_reason"] = f"time cap: {clock.used / 60:.1f} of {clock.budget / 60:.0f} min used"
             break
         if st["cursor"] >= len(order):
-            st["stop_reason"] = "data exhausted (the whole 25% sample was trained)"
+            st["stop_reason"] = f"full schedule: the whole {meta['sample_frac']:.0%} sample was trained"
             break
         t0 = time.time()
         grads, tot, cnt = None, 0.0, 0.0
@@ -343,7 +349,7 @@ def main():
         clock.step_times.append(dt)
         st["step"] += 1
         st["loss"] = round(tot / max(1.0, cnt), 4)
-        if st["step"] == a.calibrate_steps and not clock.planned_steps:
+        if clock.budget and st["step"] == a.calibrate_steps and not clock.planned_steps:
             clock.planned_steps = st["step"] + int(clock.left() // clock.typical())
             print(f"[ultra-train] {clock.typical():.1f}s per step: schedule fitted to {clock.planned_steps} "
                   f"steps in {clock.budget / 60:.0f} min", flush=True)
@@ -353,7 +359,7 @@ def main():
                                   "tokens": int(cnt), "sec": round(dt, 2), "used_min": round(clock.used / 60, 2)}) + "\n")
         metrics.flush()
         print(f"[ultra-train] step {st['step']}/{clock.planned_steps or '?'} loss {st['loss']:.4f} "
-              f"({dt:.1f}s) · {clock.used / 60:.1f}/{clock.budget / 60:.0f} min", flush=True)
+              f"({dt:.1f}s) · {clock.used / 60:.1f}" + (f"/{clock.budget / 60:.0f}" if clock.budget else "") + " min", flush=True)
         if time.time() - last_save > 900:
             save()
             mx.save_safetensors(str(out / "optimizer.safetensors"), dict(tree_flatten(opt.state)))

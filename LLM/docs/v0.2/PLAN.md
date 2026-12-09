@@ -73,6 +73,12 @@ independent checker/judge on the Mac once v0.1 is done (no model grades its own 
 The v0.1 deduplication used `bge-small-en-v1.5` (BAAI) for embeddings; v0.2 replaces it with a non-Chinese
 embedder (the same one the RAG uses, see `RAG.md`).
 
+## Training length (user, 2026-12-09)
+
+All 15 v0.2 models (the 12 Delphyn models and the three Ultras) train their **full schedule**, like
+the long v0.1 runs: no time box on any model. `train_sft.py` and `train_ultra.py` still accept `--max-hours`,
+but no v0.2 job passes it, and the Ultras' 2-hour cap from v0.1 is gone.
+
 ## 4. Machines (user rules, 2026-12-09)
 
 - **v0.1 finishes on the Mac Studio only.** Remaining: Delphyn Ultra Atlantic (Laguna S 2.1), then Delphyn

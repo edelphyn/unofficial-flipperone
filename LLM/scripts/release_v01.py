@@ -64,7 +64,7 @@ SPEC = {
 ORDER = ["gemma", "lfm25", "lfm3", "dory", "inkling"]
 LATER = ["granite", "e4b", "gemma26"]
 # Per-model training budget: (sample fraction, extra train_sft args). Inkling (50 GB MoE): a short run.
-# Inkling only (user 2026-12-05): time-boxed to 8 h of training (train_sft --max-hours fits the schedule).
+# No model is time-boxed (v0.2, user 2026-12-09: every model trains its full schedule; never pass --max-hours).
 # Inkling: full v0.1 training like the others (user 2026-12-05, all 12 models: the 5%/8 h short run is dropped).
 BUDGET = {
           # Dory: same data and settings as the others; chunked loss/feed-forward + RAM offload for >8K-token

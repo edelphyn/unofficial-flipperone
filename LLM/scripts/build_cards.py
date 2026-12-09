@@ -132,7 +132,7 @@ REPOS = {"gemma": "delphyn-mini-pacific", "lfm3": "delphyn-nano-atlantic",
          "gemma26": "delphyn-mini-arctic",
          "arctic": "delphyn-nano-arctic", "antarctic": "delphyn-nano-antarctic",
          "micro_atlantic": "delphyn-micro-atlantic", "micro_arctic": "delphyn-micro-arctic",
-         # Delphyn Ultra (80 GB machines such as a Tiiny, not Flipper One tiers; ultra_spec.py): 2-hour training cap
+         # Delphyn Ultra (80 GB machines such as a Tiiny, not Flipper One tiers; ultra_spec.py); v0.2: full training, no time cap
          "ultra": "delphyn-ultra-atlantic", "ultra_pacific": "delphyn-ultra-pacific",
          "ultra_indian": "delphyn-ultra-indian"}
 
