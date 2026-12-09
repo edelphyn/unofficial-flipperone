@@ -73,7 +73,16 @@ def about(hours):
 # Delphyn v0.2 (user, 2026-12-09): data preparation first; each step lists the queue jobs that do it
 V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Build the knowledge packs (search index)", ["v02-packs"]),
-             ("Embed the knowledge packs (vector search)", ["v02-embed"]),
+             ("Teacher writes test and training questions (2 machines)", ["v02-qgen-spark", "v02-qgen-mac"]),
+             ("Compare teachers per task: 9 open models from 6 labs",
+              ["v02-llama-mac", "v02-dl-gptoss", "v02-dl-laguna", "v02-dl-inkling-mini", "v02-dl-gemma31",
+               "v02-dl-mistral-small4", "v02-dl-mistral-large3", "v02-dl-inkling-small", "v02-dl-mistral-large4",
+               "v02-dl-ergo", "v02-bake-suite", "v02-bake-gptoss", "v02-bake-laguna", "v02-bake-inkling-mini",
+               "v02-bake-gemma31", "v02-bake-mistral-small4", "v02-bake-mistral", "v02-bake-inkling-small",
+               "v02-bake-mistral-large4", "v02-bake-ergo", "v02-bake-judge", "v02-bake-score"]),
+             ("Embed the knowledge packs (4 candidate models)", ["v02-embed"]),
+             ("Second model checks the questions (the comparison's best judge)", ["v02-qcheck"]),
+             ("Pick the embedding model (retrieval test)", ["v02-embed-bench"]),
              ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
              ("Generate and check the training data", ["v02-gen"])]
 
@@ -105,9 +114,16 @@ def v02_rows(tasks, now):
         else:
             stage = {"running": "In progress", "pending": "Queued", "stopped": "Paused",
                      "cancelled": "Cancelled"}.get(cur["state"], cur["state"])
-            prog = prog_of(cur.get("progress")) if cur["state"] == "running" else None
-            fin = (cur.get("plan") or {}).get("finish_ts")
-            left = cur.get("remaining_h") if cur["state"] == "running" else ((fin - now) / 3600 if fin else None)
+            run = [t for t in ts if t and t["state"] == "running"]
+            if run:  # one step on several machines: running counts as in progress, progress averaged over its jobs
+                stage = "In progress"
+                ps = [1.0 if t["state"] == "done" else (prog_of(t.get("progress")) or 0.0) for t in ts if t]
+                prog = sum(ps) / len(ps)
+                left = max((t.get("remaining_h") or 0) for t in run) or None
+            else:
+                prog = None
+                fin = max(((t.get("plan") or {}).get("finish_ts") or 0) for t in ts if t) or None
+                left = (fin - now) / 3600 if fin else None
         rows.append({"step": step, "stage": stage, "progress": None if prog is None else round(prog, 3),
                      "time_left": about(left)})
     return rows

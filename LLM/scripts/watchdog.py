@@ -119,7 +119,14 @@ def record(inc):
 
 def cycle(state):
     now = time.time()
+    try:  # machines the user took out of service (queue.json "paused_nodes", e.g. the Mac's stopped VM): no alarms
+        paused = set(json.loads((ROOT / "release/queue.json").read_text()).get("paused_nodes", []))
+    except (OSError, ValueError):
+        paused = set()
     for name, node in cluster.nodes().items():
+        if name in paused:
+            state.pop(name, None)
+            continue
         st = state.setdefault(name, {})
         rc, out = cluster.run_on(node, PROBE, timeout=30)
         f = out.split()
