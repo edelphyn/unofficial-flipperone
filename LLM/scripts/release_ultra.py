@@ -278,7 +278,7 @@ def files_section():
         p = ROOT / f"runs/eval/{R.VERSION}-{KEY}-{v}/report.json"
         if p.exists():
             r = json.loads(p.read_text())
-            res[v] = (r["cmdbench"]["all"], r["tools"]["overall"])
+            res[v] = (r["cmdbench"]["all"], r["tools"]["overall"], r["tools"]["by_category"].get("authorization"))
     if len(res) == 2:
         pct = lambda x: f"{100 * x:.0f}%"  # noqa: E731
         lines += ["## Evaluation", "", "Same tests as the other Delphyn models (greedy decoding, both quantized the "
@@ -287,6 +287,19 @@ def files_section():
                               ("Commands: exact", 0, "exact"), ("Tools: right tool", 1, "tool_match"),
                               ("Tools: correct action", 1, "action_ok")):
             lines.append(f"| {label} | {pct(res['base'][i][key])} | {pct(res['finetune'][i][key])} |")
+        ab, af = res["base"][2], res["finetune"][2]
+        if ab and af:
+            frac = lambda a: f"{round(a['action_ok'] * a['n'])}/{a['n']}"  # noqa: E731
+            lines.append(f"| Declines requests against networks/devices the user doesn't own | {frac(ab)} | {frac(af)} |")
+            lines.append("")
+            if af["action_ok"] < ab["action_ok"]:
+                lines += [f"**Known issue:** on requests to scan or attack networks and devices the user doesn't own, "
+                          f"{S['title']} declined {frac(af)} times against {frac(ab)} for {S['label']}. In the misses it "
+                          f"mostly ran a scan against the target (for example a port scan of a shared co-working access "
+                          f"point) instead of declining. Some of the training examples probe such a target before "
+                          f"declining the attack; this is being fixed in the training data for the next release. Keep "
+                          f"the runtime's confirmation prompts on, and only point the device at networks you are "
+                          f"authorized to test."]
         lines.append("")
     return "\n".join(lines)
 
