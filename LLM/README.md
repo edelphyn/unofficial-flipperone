@@ -3,11 +3,18 @@ license: apache-2.0
 tags:
 - flipper-one
 - debian
-- tool-calling
+- rag
 - code
 ---
 
-# Flipper One assistant: training and release code
+# Flipper One assistant: training and release code (v0.2, work in progress)
+
+> **Branch `llm_0.2`: the Delphyn v0.2 rewrite, in progress.** v0.2 removes tool calling (each model runs on
+> its own), keeps the *do* and *teach* modes, and adds retrieval from public knowledge packs, phishing/spam/
+> malware identification, coding, and log/radio-data analysis. The design is in
+> [`docs/v0.2/`](docs/v0.2/PLAN.md). The released v0.1 code is on the `LLM` branch; until v0.2 ships, the code
+> below is partly v0.1's and changes often.
+
 
 This repo holds the code that builds the on-device assistant models for the Flipper One (RK3576, Debian 13). The models are in the [Flipper One assistant collections](https://huggingface.co/espressocheese).
 

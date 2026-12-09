@@ -692,6 +692,7 @@ td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left;font-v
 th{color:var(--muted);font-weight:500;white-space:nowrap}
 .pill{padding:1px 8px;border-radius:99px;font-size:.85em;color:#fff;white-space:nowrap}
 .ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}.muted{color:var(--muted)}
+.rel{font-size:.72em;padding:0 6px;vertical-align:1px}.rel.r1{background:#64748b}.rel.r2{background:#7c3aed}
 .bar{height:8px;background:var(--barbg);border-radius:4px;overflow:hidden;min-width:60px}.bar>i{display:block;height:100%;background:var(--bar)}
 .big{font-size:clamp(20px,1.6vw + 12px,28px);font-weight:600}
 pre{margin:0;font-size:.85em;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere;color:var(--muted);max-height:70vh;overflow:auto}
@@ -762,6 +763,30 @@ def incidents_card(mlabel):
                 wide=True)
 
 
+_QCACHE = {"t": 0.0, "m": {}}
+
+
+def release_of(job):
+    """'v0.1' / 'v0.2' for a queue job (its "release" field; queue jobs without one are v0.1), None otherwise
+    (services, ad-hoc jobs)."""
+    if time.time() - _QCACHE["t"] > 10:
+        try:
+            q = json.loads((ROOT / "release/queue.json").read_text())
+            _QCACHE["m"] = {t["id"]: t for t in q.get("tasks", []) + q.get("downloads", [])}
+        except (OSError, ValueError):
+            pass
+        _QCACHE["t"] = time.time()
+    t = _QCACHE["m"].get(job)
+    return None if t is None else (t.get("release") or "v0.1")
+
+
+def rel_pill(job):
+    r = release_of(job)
+    if not r:
+        return ""
+    return f' <span class="pill rel {"r2" if r == "v0.2" else "r1"}" title="part of the {e(r)} release">{e(r[1:])}</span>'
+
+
 def cluster_html(mlabel):
     """The cluster queue (scripts/cluster.py): per machine what runs now and until when, then every
     queued job with the machine it is planned on and its planned start / finish (re-planned each minute)."""
@@ -775,7 +800,7 @@ def cluster_html(mlabel):
     for n, node in st.get("nodes", {}).items():
         mine = [t for t in tasks if t["state"] == "running" and t.get("node") == n]
         nxt = [t for t in tasks if t["state"] == "pending" and (t.get("plan") or {}).get("node") == n]
-        cur = "; ".join(f'<b>{e(t["id"])}</b> ({e(t.get("progress") or "")}'
+        cur = "; ".join(f'<b>{e(t["id"])}</b>{rel_pill(t["id"])} ({e(t.get("progress") or "")}'
                         + (f', {"~" if t.get("eta_kind") == "measured" else "est. "}'
                            f'{time.strftime("%a %H:%M", time.localtime(now + 3600 * t["remaining_h"]))}'
                            if t.get("remaining_h") is not None else "") + ")" for t in mine) or '<span class="muted">idle</span>'
@@ -786,17 +811,17 @@ def cluster_html(mlabel):
     prow = ""
     for t in pend:
         pl = t.get("plan") or {}
-        prow += (f'<tr><td><b>{e(t["id"])}</b>' + (f' <span class="muted">{e(t["group"])}</span>' if t.get("group") else "")
+        prow += (f'<tr><td><b>{e(t["id"])}</b>{rel_pill(t["id"])}' + (f' <span class="muted">{e(t["group"])}</span>' if t.get("group") else "")
                  + f'</td><td>{e(mlabel.get(pl.get("node"), pl.get("node") or "—"))}</td>'
                  f'<td>{e(pl.get("start") or "—")}</td><td>{e(pl.get("finish") or "—")}</td>'
                  f'<td class="muted">{e(", ".join(t.get("after", [])) or "—")}</td><td class="muted">{e("; ".join(x for x in (t.get("note"), pl.get("note")) if x))}</td></tr>')
-    done = [t for t in tasks if t["state"] in ("done", "stopped")]
+    done = [t for t in tasks if t["state"] in ("done", "stopped", "cancelled")]
     return (f'<h2 style="margin-top:14px">Cluster: machines</h2><table><tr><th>machine</th><th>running now (ends ~)</th>'
             f'<th>queued here</th></tr>{nrows}</table><p class="muted" style="margin:4px 0 0">~ = measured from the job'
             f' progress so far; est. = planning estimate (no progress measure yet).</p>'
             f'<h2 style="margin-top:14px">Cluster queue ({len(pend)}): planned where it finishes first</h2>'
             f'<table><tr><th>job</th><th>planned on</th><th>start</th><th>finish</th><th>after</th><th></th></tr>{prow}</table>'
-            + (f'<p class="muted">finished: ' + ", ".join(f'{e(t["id"])} ({e(t["state"])})' for t in done) + '</p>' if done else "")
+            + (f'<p class="muted">finished: ' + ", ".join(f'{e(t["id"])}{rel_pill(t["id"])} ({e(t["state"])})' for t in done) + '</p>' if done else "")
             + f'<p class="muted" style="margin:6px 0 0">Planned jobs move freely until they start; a running job stays '
               f'on its machine unless that machine dies (then it resumes elsewhere from its newest copied checkpoint). '
               f'Plan updated {e(st.get("updated", ""))} by {e(mlabel.get(st.get("leader"), st.get("leader") or "?"))}.</p>')
@@ -854,7 +879,7 @@ def render(s):
             flags = ("🔒" if r["wake_lock"] else "") + (f" ↻{r['restarts']}" if r["restarts"] not in ("0", None) else "")
             indent = f'<span class="muted" style="padding-left:{(r.get("level", 1) - 1) * 14}px">↳ </span>' if r.get("level") else ""
             deps = ", ".join(d for d in r["deps"] if d in active_names) or "—"
-            return (f'<tr><td style="white-space:nowrap">{indent}<a href="{link(r)}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
+            return (f'<tr><td style="white-space:nowrap">{indent}<a href="{link(r)}"><b>{e(r["job"])}</b></a>{rel_pill(r["job"])}{desc(r)}</td>'
                     f'<td class="muted">{e(deps)}</td><td>{pill(r)}</td>'
                     f'<td>{e(r["phase"])}</td><td>{e(r["progress"])}</td><td>{runtime}</td><td>{cpu}</td>'
                     f'<td>{ram}</td><td>{e(flags)}</td></tr>')
@@ -865,7 +890,7 @@ def render(s):
         active_names = {r["job"] for r in j if r["state"] == "active"}
         queued = [r for r in j if r["state"] == "active" and r["phase"].startswith("waiting")]
         rows = grouped(running, row, 9)
-        qrows = grouped(queued, lambda r: (f'<tr><td><a href="{link(r)}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
+        qrows = grouped(queued, lambda r: (f'<tr><td><a href="{link(r)}"><b>{e(r["job"])}</b></a>{rel_pill(r["job"])}{desc(r)}</td>'
                         f'<td class="muted">{e(", ".join(d for d in r["deps"] if d in active_names) or "—")}</td><td>{e(r["progress"]) or "—"}</td></tr>'), 3)
         queued_html = (f'<h2 style="margin-top:14px">Queued ({len(queued)})</h2>'
                        f'<table><tr><th>job</th><th>waits for</th><th>expected start</th></tr>{qrows}</table>'
@@ -882,7 +907,7 @@ def render(s):
                             f'<table><tr><th>step</th><th>runs on</th><th>status</th><th>note</th></tr>{prow}</table>')
         fin = s.get("finished") if isinstance(s.get("finished"), list) else []
         pill_fin = {"completed": "ok", "failed": "bad", "stopped": "warn"}
-        frows = "".join(f'<tr><td><a href="/job/{e(r["job"])}"><b>{e(r["job"])}</b></a>{desc(r)}</td>'
+        frows = "".join(f'<tr><td><a href="/job/{e(r["job"])}"><b>{e(r["job"])}</b></a>{rel_pill(r["job"])}{desc(r)}</td>'
                         f'<td><span class="pill {pill_fin[r["outcome"]]}">{e(r["outcome"])}</span></td>'
                         f'<td>{e(r["ended"])}</td><td>{e(r["duration"])}</td><td class="muted">{e(r["last"])}</td></tr>'
                         for r in fin)
@@ -1406,6 +1431,7 @@ def render_job(s, name, machine="local"):
         return f"{format(v, f)} {unit}" if v is not None else "—"
 
     info = (f'<div class="kv">'
+            + (f'<span>release</span><span>{e(release_of(name))}</span>' if release_of(name) else "") +
             f'<span>machine</span><span>{e(machines().get("local") if machine == "local" else machines().get("remote", {}).get(machine, {}).get("label", machine))}</span>'
             f'<span>state</span><span>{e(r["state"])}/{e(r["sub"])}{" (paused)" if r["paused"] else ""}</span>'
             f'<span>phase</span><span>{e(r["phase"])}</span>'

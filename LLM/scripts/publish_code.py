@@ -35,8 +35,9 @@ ROOT = Path(__file__).resolve().parent.parent
 # The code is published on GitHub only (user 2026-12-05): the LLM folder of the LLM branch of
 # Ethereal-Delphyn-Development/unofficial-flipperone, from the local checkout below. The repo's own git
 # config pushes as its own account. The docs website stays a Hugging Face Space.
-GIT_CHECKOUT = Path.home() / "unofficial-flipperone"
-GIT_BRANCH, GIT_DIR = "LLM", "LLM"
+# v0.2 (user 2026-12-09): branch llm_0.2, from its own worktree so the v0.1 checkout (branch LLM) is untouched
+GIT_CHECKOUT = Path.home() / "unofficial-flipperone-llm02"
+GIT_BRANCH, GIT_DIR = "llm_0.2", "LLM"
 STATE = ROOT / "data/.publish"
 DENY_FILE = Path.home() / ".config/flipper-publish/deny_patterns"
 # (source, destination in the repo); directories are copied recursively without caches.
@@ -214,7 +215,7 @@ def push_github(staged, when):
         git("add", "-A", GIT_DIR)
         if git("diff", "--cached", "--quiet", check=False).returncode == 0:
             return True  # nothing changed in the folder
-        git("commit", "-q", "-m", f"LLM: sync code ({when})\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
+        git("commit", "-q", "-m", f"LLM v0.2: sync code ({when})\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
         git("push", "origin", GIT_BRANCH)
         return True
     except subprocess.CalledProcessError as e:

@@ -40,7 +40,7 @@ STATE = ROOT / "runs/release"
 FILES = ROOT / "release/files"
 LIC = ROOT / "release/licenses"
 OWNER = "espressocheese"
-VERSION = "v0.1"
+VERSION = "v0.2"
 
 APACHE, LFM, LFM3L, MDW = "Apache-2.0.txt", "LFM-Open-License-v1.0.txt", "LFM3-LICENSE.txt", "OpenMDW-1.1.txt"
 # gguf: quant type -> card keys (build_cards.REPOS) that ship it. rkllm: card keys for the NPU files.
