@@ -20,14 +20,26 @@ from tqdm import tqdm
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "scripts/v02"))
 import llm_server  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts/v02/bakeoff"))
+from run_model import item_hash  # noqa: E402
 
 BAKE = ROOT / "data/v02/bakeoff"
 FAMILY = {"gpt-oss-120b": "gpt-oss", "gpt-oss-120b-medium": "gpt-oss", "mistral-large-3": "mistral", "ergo": "ergo",
           "laguna-s-2.1": "laguna", "inkling-2-mini": "inkling", "inkling-2-small": "inkling",
           "mistral-small-4": "mistral", "mistral-large-4": "mistral", "gemma-4-31b": "gemma"}
-JUDGED_TASKS = ("qgen", "rag_answer", "rag_unanswerable", "teach")
+JUDGED_TASKS = ("qgen", "rag_answer", "rag_unanswerable", "teach", "style")
 
 RUBRIC = {
+    "style_technical": ("An assistant on a handheld Linux computer answered a technical question from the SOURCE "
+                        "PASSAGE. Technical answers should be in Simplified Technical English: one instruction per "
+                        "sentence, short sentences (steps at most 20 words, descriptions 25), imperative verbs first, "
+                        "active voice, simple common words without idioms, numbered steps when order matters, "
+                        "commands and code unchanged. It should still read like a helpful person, not a robot.",
+                        '{"correct": 1-5, "technical_style": 1-5, "natural": 1-5}'),
+    "style_chat": ("An assistant on a handheld Linux computer replied to a casual, non-technical message. A good reply "
+                   "is natural, warm, brief and plain; it must NOT read like a stiff manual or turn into numbered "
+                   "steps. If it states facts, they must be right.",
+                   '{"natural": 1-5, "stiff": true/false, "facts_ok": true/false}'),
     "qgen": ("A question writer was given the passage and asked for ONE realistic question a Flipper One user "
              "(handheld Debian Linux computer) might type, answerable from the passage, with an answer.",
              '{"realistic": 1-5, "answerable_from_passage": true/false, "answer_correct": true/false}'),
@@ -45,13 +57,15 @@ RUBRIC = {
 
 
 def prompt(task, item, reply):
+    if task == "style":
+        task = "style_" + item["check"]["kind"]
     what, fmt = RUBRIC[task]
     c = item["check"]
     src = c.get("passage") or c.get("gold_text") or ""
     q = c.get("question", "")
     return [{"role": "system", "content": "You grade AI outputs strictly and fairly. Judge only against the "
                                           "source passage and well-established facts. Reply with JSON only."},
-            {"role": "user", "content": f"{what}\n\nSOURCE PASSAGE:\n{src[:4000]}\n\n"
+            {"role": "user", "content": f"{what}\n\n" + (f"SOURCE PASSAGE:\n{src[:4000]}\n\n" if src else "")
                                         + (f"QUESTION:\n{q}\n\n" if q else "")
                                         + f"OUTPUT TO GRADE:\n{reply[:5000]}\n\nReply with JSON only: {fmt}"}]
 
@@ -64,7 +78,7 @@ def main():
     outs = {}
     for f in sorted((BAKE / "out").glob("*.jsonl")):
         if f.stem in FAMILY and FAMILY[f.stem] != FAMILY[a.judge]:
-            outs[f.stem] = [json.loads(l) for l in open(f)]
+            outs[f.stem] = [r for r in map(json.loads, open(f)) if r["id"] in suite and r.get("h") == item_hash(suite[r["id"]])]
     (BAKE / "judged").mkdir(parents=True, exist_ok=True)
     out = BAKE / "judged" / f"{a.judge}.jsonl"
     done = {(json.loads(l)["id"], json.loads(l)["model"]) for l in open(out)} if out.exists() else set()

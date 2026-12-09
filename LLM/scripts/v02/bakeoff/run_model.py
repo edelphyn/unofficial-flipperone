@@ -41,6 +41,12 @@ names, process names and PIDs, unit names, exit statuses, counts, first and last
 succeeded. Drop routine noise. Reply with the updated summary only (at most 300 words)."""
 
 
+def item_hash(it):
+    """Fingerprint of a suite item (prompt + check): results are only reused for the exact same item."""
+    import hashlib
+    return hashlib.sha1(json.dumps([it["messages"], it["check"]], sort_keys=True).encode()).hexdigest()[:12]
+
+
 def run_chunked(srv, it):
     lines, q = it["check"]["lines"], it["check"]["question"]
     chunks, cur = [], ""
@@ -74,8 +80,8 @@ def main():
         suite = [i for i in suite if i["task"] in a.only.split(",")]
     OUT.mkdir(parents=True, exist_ok=True)
     out = OUT / f"{a.model}.jsonl"
-    done = {json.loads(l)["id"] for l in open(out)} if out.exists() else set()
-    todo = [i for i in suite if i["id"] not in done]
+    done = {(r["id"], r.get("h")) for r in map(json.loads, open(out))} if out.exists() else set()
+    todo = [i for i in suite if (i["id"], item_hash(i)) not in done]  # a rebuilt suite's changed items run again
     print(f"{a.model}: {len(suite)} items, {len(done)} done, {len(todo)} to go", flush=True)
     if todo:
         lock = threading.Lock()
@@ -91,9 +97,10 @@ def main():
                 it = futs[fu]
                 try:
                     reply, usage = fu.result()
-                    rec = {"id": it["id"], "task": it["task"], "reply": reply, "usage": usage}
+                    rec = {"id": it["id"], "h": item_hash(it), "task": it["task"], "reply": reply, "usage": usage}
                 except Exception as e:  # noqa: BLE001 (recorded; the scorer counts it as a failure)
-                    rec = {"id": it["id"], "task": it["task"], "reply": "", "error": str(e)[:300], "usage": {}}
+                    rec = {"id": it["id"], "h": item_hash(it), "task": it["task"], "reply": "", "error": str(e)[:300],
+                           "usage": {}}
                 with lock:
                     f.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     f.flush()

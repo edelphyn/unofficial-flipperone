@@ -91,6 +91,9 @@ download · `ask` = needs permission or a user decision · `excluded` = not used
 | PhishTank | — | free, "restrictive license" per its terms | Free, restricted | excluded (not publicly redistributable) |
 | MITRE ATT&CK (techniques, software, groups) | R, T | ATT&CK Terms of Use (royalty-free, attribution) | Open | ok |
 | CISA Known Exploited Vulnerabilities catalog | R | CC0 | Open | ok |
+| Wikipedia: Simplified Technical English (rev. 1389258115) | R | CC BY-SA 4.0 | Open | ok (2026-12-09) |
+| Delphyn writing guide (`docs/v0.2/STYLE.md`) | R | Apache-2.0 (own) | Open | ok (2026-12-09) |
+| ASD-STE100 standard and dictionary | — | © ASD, all rights reserved (free download only) | not redistributable | excluded from the public RAG (permission needed) |
 | NVD / CVE records | R | public domain (NVD) / CVE Terms of Use | Open | ok |
 | Sigma rules (SigmaHQ) | R, T | Detection Rule License 1.1 | Open | ok |
 | OWASP Cheat Sheet Series | R | CC BY-SA 4.0 | Open | ok |

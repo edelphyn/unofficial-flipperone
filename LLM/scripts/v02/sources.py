@@ -25,6 +25,15 @@ def src(id, pack, title, fetch, url, license, check, attribution="", paths=None,
 GH = "https://github.com/"
 MD = {".md", ".rst", ".txt", ".adoc"}
 
+# --- writing style (user, 2026-12-09: technical answers in Simplified Technical English) ----------------------
+# The ASD-STE100 standard itself is "all rights reserved" (free to download, not to republish), so the packs carry
+# a CC BY-SA description of it and our own guide instead.
+WP_STE = "https://en.wikipedia.org/w/index.php?title=Simplified_Technical_English&oldid=1389258115"
+src("wikipedia-ste", "core", "Wikipedia: Simplified Technical English (revision 1389258115, 2026-12-02)", "url",
+    [WP_STE], "CC-BY-SA-4.0", ("text", r"Creative Commons Attribution-ShareAlike 4\.0"),
+    "Wikipedia contributors, \"Simplified Technical English\", CC BY-SA 4.0")
+src("delphyn-style", "core", "Delphyn writing guide (technical and conversational style)", "local",
+    "docs/v0.2/STYLE.md", "Apache-2.0", ("text", r"License: Apache-2\.0"), "Delphyn project, Apache-2.0")
 # --- core: Linux, Debian, Flipper ---------------------------------------------------------------------------
 src("man-debian", "core", "Debian 13 man pages (sections 1, 5, 7, 8)", "man", "debian:trixie (flab-deb)",
     "per package (GPL, BSD, MIT, man-pages licenses); Debian main only (DFSG-free)", ("debmain",),

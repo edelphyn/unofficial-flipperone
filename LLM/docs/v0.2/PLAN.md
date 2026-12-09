@@ -110,3 +110,15 @@ embedder (the same one the RAG uses, see `RAG.md`).
 Still open: whether to ask Flipper Devices for permission to include docs.flipper.net (Flipper One, Zero,
 FlipCTL) in the public RAG. Until then the models learn Flipper One specifics from the openly licensed
 firmware and from the user's own notes.
+
+### Writing style (user, 2026-12-09)
+
+- Technical answers in the training data (steps, fixes, configuration, commands, warnings, facts) follow
+  Simplified Technical English (ASD-STE100) as summarized in `STYLE.md` §2; everything else stays natural and
+  must not sound stiff (§3). User questions stay as people really type them; RAG source texts stay verbatim.
+- The ASD-STE100 standard is "all rights reserved" (free to download, not to republish), so it is not in the
+  public RAG. The packs carry Wikipedia's CC BY-SA article on STE (pinned revision) and our own guide
+  (`STYLE.md`, Apache-2.0) instead. Including the standard itself would need ASD's written permission.
+- The teacher comparison has a `style` task, so the teacher picked can write both registers. The data
+  generators put the `STYLE.md` rules in their prompts; the checker (`score.style_metrics`) and the judge also
+  rate the generated data.

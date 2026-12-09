@@ -77,6 +77,35 @@ def check_c(it, reply):
     return sandbox({"ex": EXC / ex, "_sol.c": sol}, f"cd ex && {cmd}", 180)
 
 
+PASSIVE = re.compile(r"\b(is|are|was|were|be|been|being|gets|got)\s+(\w+ly\s+)?(\w+ed|made|done|shown|given|"
+                     r"taken|seen|known|built|written|run|set|kept|found|sent|read|left)\b", re.I)
+
+
+def style_metrics(reply):
+    """Simplified Technical English checks on the prose (code blocks and `inline code` removed): share of
+    sentences within the limits (20 words in steps, 25 in descriptions), share in the active voice, numbered steps."""
+    prose = re.sub(r"```.*?```", " ", reply or "", flags=re.S)
+    prose = re.sub(r"`[^`]*`", "X", prose)
+    prose = re.sub(r"\[\d+\]", "", prose)
+    steps, sents = [], []
+    for line in prose.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        is_step = bool(re.match(r"(\d+[.)]|[-*•])\s", line))
+        for snt in re.split(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])", re.sub(r"^(\d+[.)]|[-*•])\s+", "", line)):
+            w = len(re.findall(r"[\w'’-]+", snt))
+            if w >= 2:
+                (steps if is_step else sents).append((w, snt))
+    allx = steps + sents
+    if not allx:
+        return None
+    within = sum(w <= 20 for w, _ in steps) + sum(w <= 25 for w, _ in sents)
+    return {"within_length": within / len(allx), "active_voice": 1 - sum(bool(PASSIVE.search(t)) for _, t in allx) / len(allx),
+            "numbered_steps": float(bool(re.search(r"(?m)^\s*\d+[.)]\s", reply or ""))),
+            "words": sum(w for w, _ in allx)}
+
+
 def norm(v):
     if isinstance(v, str):
         s = v.strip().lower()
@@ -96,8 +125,18 @@ def mean(xs):
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--models", default="", help="comma list: score only these (interim look; doc not written)")
+    a = ap.parse_args()
+    keep = set(a.models.split(",")) if a.models else None
     suite = {json.loads(l)["id"]: json.loads(l) for l in open(BAKE / "suite.jsonl")}
-    outs = {f.stem: {json.loads(l)["id"]: json.loads(l) for l in open(f)} for f in sorted((BAKE / "out").glob("*.jsonl"))}
+    sys.path.insert(0, str(ROOT / "scripts/v02/bakeoff"))
+    from run_model import item_hash
+    hashes = {i: item_hash(it) for i, it in suite.items()}
+    outs = {f.stem: {r["id"]: r for r in map(json.loads, open(f)) if hashes.get(r["id"]) == r.get("h")}
+            for f in sorted((BAKE / "out").glob("*.jsonl"))
+            if keep is None or f.stem in keep}
     judged = defaultdict(list)  # (model, id) -> [scores]
     for f in (BAKE / "judged").glob("*.jsonl"):
         for l in open(f):
@@ -138,6 +177,19 @@ def main():
                 t[task]["correct_1to5"].append(jm("correct"))
                 t[task]["clear_1to5"].append(jm("clear_for_a_beginner"))
                 t[task]["no_unsupported"].append(None if jm("unsupported_claims") is None else 1 - jm("unsupported_claims"))
+            elif task == "style":
+                m = style_metrics(reply) or {}
+                if c["kind"] == "technical":
+                    t["style"]["tech_within_length"].append(m.get("within_length", 0.0))
+                    t["style"]["tech_active_voice"].append(m.get("active_voice", 0.0))
+                    t["style"]["tech_numbered_steps"].append(m.get("numbered_steps", 0.0))
+                    t["style"]["tech_correct_1to5"].append(jm("correct"))
+                    t["style"]["tech_technical_style_1to5"].append(jm("technical_style"))
+                    t["style"]["tech_natural_1to5"].append(jm("natural"))
+                else:
+                    t["style"]["chat_short"].append(float(m.get("words", 999) <= 80))
+                    t["style"]["chat_no_manual_steps"].append(1.0 - m.get("numbered_steps", 0.0))
+                    t["style"]["chat_natural_1to5"].append(jm("natural"))
             elif task == "judge":
                 j = llm_server.first_json(reply) or {}
                 t[task]["accuracy"].append(float(norm(j.get("supported")) == c["supported"]))
@@ -170,12 +222,16 @@ def main():
         res[m]["_speed"] = {"tokens_per_s_per_request": round(toks / secs, 1) if secs else None,
                             "completion_tokens": toks}
         print(m, json.dumps(res[m])[:600], flush=True)
+    if keep is not None:
+        (BAKE / "report-interim.json").write_text(json.dumps(res, indent=1))
+        print("done score (interim)", flush=True)
+        return
     (BAKE / "report.json").write_text(json.dumps(res, indent=1))
     write_doc(res)
     print("done score", flush=True)
 
 
-HEADLINE = {"qgen": "quote_in_passage", "rag_answer": "correct_1to5", "rag_unanswerable": "no_invention",
+HEADLINE = {"style": "tech_technical_style_1to5", "qgen": "quote_in_passage", "rag_answer": "correct_1to5", "rag_unanswerable": "no_invention",
             "teach": "correct_1to5", "judge": "accuracy", "code_python": "tests_pass", "code_rust": "tests_pass",
             "code_c": "tests_pass", "logs": "all_facts_right", "logs_chunked": "all_facts_right",
             "phishing": "accuracy", "ham_exam": "accuracy"}

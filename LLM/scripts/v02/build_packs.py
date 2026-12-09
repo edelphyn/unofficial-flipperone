@@ -332,8 +332,32 @@ def read_gtfobins(s, d):
         yield f"GTFOBins: {f.stem}", f.read_text(errors="replace").strip(), f"https://gtfobins.github.io/gtfobins/{f.stem}/"
 
 
+def read_wikipedia(s, d):
+    """A Wikipedia article page: the article body only (no menus, footnote markers, references or navboxes)."""
+    for f in sorted(x for x in d.iterdir() if x.is_file()):
+        text = f.read_text(errors="replace")
+        m = re.search(r'<div id="mw-content-text".*?(?=<div class="printfooter"|<div id="catlinks")', text, re.S)
+        body = m.group(0) if m else text
+        body = re.sub(r"<(script|style|sup|table)[^>]*>.*?</\1>", "", body, flags=re.S | re.I)  # footnotes, infobox
+        body = re.sub(r'<div[^>]*class="[^"]*(reflist|navbox|mw-references|hatnote|refbegin|shortdescription|mbox|ambox)[^"]*".*?</div>', "",
+                      body, flags=re.S | re.I)
+        body = re.sub(r'<span class="mw-editsection">.*?</span></span>', "", body, flags=re.S)
+        body = re.sub(r"<h([2-4])[^>]*>(.*?)</h\1>", lambda m: "\n" + "#" * int(m.group(1)) + " " +
+                      re.sub(r"<[^>]+>", "", m.group(2)).strip() + "\n", body, flags=re.S | re.I)
+        body = re.sub(r"<li[^>]*>", "\n- ", body)
+        body = html.unescape(re.sub(r"<[^>]+>", "", body))
+        body = re.sub(r"\n## (References|External links|See also|Further reading|Notes)\n.*", "\n", body, flags=re.S)
+        body = re.sub(r"(?m)^[\s-]*\(Learn how and when to remove th\w+ message\)\s*$", "", body)
+        body = re.sub(r"(?m)^[ \t]*(-[ \t]*)+$", "", body)  # empty list items left by removed boxes
+        body = re.sub(r"\n{3,}", "\n\n", body)
+        doc = "Simplified Technical English (Wikipedia)" if "Simplified_Technical" in s["url"][0] else s["title"]
+        for head, b in by_headings(body, MD_H):
+            if len(b.strip()) >= 80:
+                yield (doc if not head else f"{doc} > {head}"), b.strip(), s["url"][0]
+
+
 READERS = {"tldr": read_tldr, "man-debian": read_man, "gnu-manuals": read_textfiles, "glibc-manual": read_textfiles,
-           "rfcs": read_textfiles, "cfr47": read_cfr, "ham-pools": read_ham, "attack": read_attack,
+           "rfcs": read_textfiles, "cfr47": read_cfr, "ham-pools": read_ham, "wikipedia-ste": read_wikipedia, "attack": read_attack,
            "cisa-kev": read_kev, "sigma": read_sigma, "gtfobins": read_gtfobins}
 
 

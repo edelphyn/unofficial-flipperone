@@ -23,17 +23,21 @@ MODELS = {
                                      "spark": "flipper-one-llm/runs/ultra_pacific-sft/gguf/gptoss-MXFP4_MOE.gguf"},
                             "extra": {"chat_template_kwargs": {"reasoning_effort": "medium"}}, "slots": 8, "ctx": 16384},
     "laguna-s-2.1": {"label": "Laguna S 2.1 118B (Poolside, OpenMDW), UD-IQ4_XS, thinking on (as v0.1 used it)",
-                     "gguf": {"mac": "flipper-one-llm/models/laguna-s-2.1-gguf/UD-IQ4_XS/Laguna-S-2.1-UD-IQ4_XS-00001-of-00003.gguf"},
+                     "gguf": {"mac": "flipper-one-llm/models/laguna-s-2.1-gguf/UD-IQ4_XS/Laguna-S-2.1-UD-IQ4_XS-00001-of-00003.gguf",
+                              "z13": "flipper-one-llm/models/laguna-s-2.1-gguf/UD-IQ4_XS/Laguna-S-2.1-UD-IQ4_XS-00001-of-00003.gguf"},
                      "extra": {"chat_template_kwargs": {"enable_thinking": True}}, "slots": 8, "ctx": 16384},
     "inkling-2-mini": {"label": "Inkling 2 Mini 26B (Thinking Machines, Apache-2.0), UD-Q8_K_XL: v0.1's main teacher",
-                       "gguf": {"mac": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf"},
+                       "gguf": {"mac": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf",
+                                "z13": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf",
+                                "laptop": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf"},
                        "extra": {}, "slots": 8, "ctx": 16384},
     "inkling-2-small": {"label": "Inkling 2 Small 594B (Thinking Machines, Apache-2.0), UD-Q4_K_XL",
                         "gguf": {"mac": "flipper-one-llm/models/inkling-2-small-gguf/UD-Q4_K_XL/"
                                         "Inkling-2-Small-UD-Q4_K_XL-00001-of-00009.gguf"},
                         "extra": {}, "slots": 4, "ctx": 16384},
     "gemma-4-31b": {"label": "Gemma 4 31B (Google, Apache-2.0), Q8_0",
-                    "gguf": {"mac": "flipper-one-llm/models/gemma-4-31b-gguf/gemma-4-31B-it-Q8_0.gguf"},
+                    "gguf": {"mac": "flipper-one-llm/models/gemma-4-31b-gguf/gemma-4-31B-it-Q8_0.gguf",
+                             "spark": "flipper-one-llm/models/gemma-4-31b-gguf/gemma-4-31B-it-Q8_0.gguf"},
                     "extra": {}, "slots": 8, "ctx": 16384},
     "mistral-small-4": {"label": "Mistral Small 4 119B (Mistral AI, Apache-2.0), Q8_0",
                         "gguf": {"mac": "flipper-one-llm/models/mistral-small-4-gguf/Q8_0/"
@@ -52,16 +56,30 @@ MODELS = {
              "extra": {}, "slots": 4, "ctx": 16384},
 }
 SERVER = {"mac": "flipper-one-v02/tools/llama.cpp/build-metal/bin/llama-server",
-          "spark": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server"}
+          "spark": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server",
+          "z13": "flipper-one-llm/tools/llama.cpp/build-vulkan/bin/llama-server",
+          "laptop": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server"}
+SLOTS = {"z13": 4, "laptop": 2}  # shared-memory / 8 GB GPU machines: fewer parallel requests, smaller KV cache
+# the laptop's CUDA build runs inside its llmcuda container (CUDA 12.9 runtime)
+PREFIX = {"laptop": ["distrobox", "enter", "llmcuda", "--"]}
+EXTRA_ARGS = {"laptop": ["-ub", "128", "-b", "512"]}  # small prompt batches: the scratch buffer fits 8 GB
+AUTO_FIT = {"laptop"}  # no -ngl: llama.cpp splits GPU/RAM itself to fit the free GPU memory (8 GB card)
 
 
 def kind():
-    return "mac" if sys.platform == "darwin" else "spark"
+    """mac (Metal), z13 (Vulkan, Radeon 8060S), spark (CUDA, arm64) or laptop (CUDA in the llmcuda container)."""
+    import platform
+    if sys.platform == "darwin":
+        return "mac"
+    if (HOME / SERVER["z13"]).exists():
+        return "z13"
+    return "spark" if platform.machine() == "aarch64" else "laptop"
 
 
 class Server:
     def __init__(self, key, port=8191, log=None):
-        self.key, self.cfg, self.port = key, MODELS[key], port
+        self.key, self.cfg, self.port = key, dict(MODELS[key]), port
+        self.cfg["slots"] = min(self.cfg["slots"], SLOTS.get(kind(), 99))
         self.url = f"http://127.0.0.1:{port}"
         self.log = Path(log) if log else Path(f"/tmp/llm-{key}.log")
         self.proc = None
@@ -79,7 +97,11 @@ class Server:
                                    "run `sudo sysctl iogpu.wired_limit_mb=480000` on the Mac (it resets at reboot)")
         cmd = [str(HOME / SERVER[k]), "-m", str(HOME / c["gguf"][k]), "--host", "127.0.0.1", "--port", str(self.port),
                "-np", str(c["slots"]), "-c", str(c["ctx"] * c["slots"]), "-ngl", "999", "--jinja", "-fa", "on",
-               "--no-webui", "--metrics"]
+               "--no-webui", "--metrics", *EXTRA_ARGS.get(k, [])]
+        if k in AUTO_FIT:
+            i = cmd.index("-ngl")
+            del cmd[i:i + 2]
+        cmd = PREFIX.get(k, []) + cmd
         print(f"[server] {self.key}: {' '.join(cmd)}", flush=True)
         self.log.parent.mkdir(parents=True, exist_ok=True)
         self.proc = subprocess.Popen(cmd, stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
@@ -104,6 +126,8 @@ class Server:
                 self.proc.wait(120)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if kind() in PREFIX:  # stopping the container client doesn't always stop the server inside it
+            subprocess.run(PREFIX[kind()] + ["pkill", "-f", f"[l]lama-server .*--port {self.port}"], capture_output=True)
 
     def chat(self, messages, max_tokens=2048, temperature=0.3, timeout=1800):
         """(reply text, {"prompt_tokens", "completion_tokens", "seconds"})"""

@@ -31,6 +31,11 @@ MODELS = {
     "gemma-300m": ("google/embeddinggemma-300m", "task: search result | query: ", "title: {title} | text: ", 1024),
 }
 PACK_NAMES = ["core", "code", "net", "radio", "security"]
+# fine-tuned versions (embed_finetune.py) join the candidates as "<model>-ft", same prefixes, local folder
+for _k in list(MODELS):
+    _d = ROOT / "data/v02/emb-ft" / _k
+    if (_d / "config.json").exists():
+        MODELS[f"{_k}-ft"] = (str(_d), *MODELS[_k][1:])
 
 
 def doc_text(prefix, title, text):
@@ -41,10 +46,10 @@ def doc_text(prefix, title, text):
 
 def load(key):
     repo, _, _, max_len = MODELS[key]
-    kw = {"model_kwargs": {"torch_dtype": torch.bfloat16}} if key == "gemma-300m" else {}  # Gemma: no fp16
+    kw = {"model_kwargs": {"torch_dtype": torch.bfloat16}} if key.startswith("gemma") else {}  # Gemma: no fp16
     m = SentenceTransformer(repo, device="cuda", **kw)
     m.max_seq_length = max_len
-    if key != "gemma-300m":
+    if not key.startswith("gemma"):
         m.half()
     return m
 
