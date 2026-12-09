@@ -178,17 +178,17 @@ def main():
                 t[task]["clear_1to5"].append(jm("clear_for_a_beginner"))
                 t[task]["no_unsupported"].append(None if jm("unsupported_claims") is None else 1 - jm("unsupported_claims"))
             elif task == "style":
-                m = style_metrics(reply) or {}
+                sm = style_metrics(reply) or {}
                 if c["kind"] == "technical":
-                    t["style"]["tech_within_length"].append(m.get("within_length", 0.0))
-                    t["style"]["tech_active_voice"].append(m.get("active_voice", 0.0))
-                    t["style"]["tech_numbered_steps"].append(m.get("numbered_steps", 0.0))
+                    t["style"]["tech_within_length"].append(sm.get("within_length", 0.0))
+                    t["style"]["tech_active_voice"].append(sm.get("active_voice", 0.0))
+                    t["style"]["tech_numbered_steps"].append(sm.get("numbered_steps", 0.0))
                     t["style"]["tech_correct_1to5"].append(jm("correct"))
                     t["style"]["tech_technical_style_1to5"].append(jm("technical_style"))
                     t["style"]["tech_natural_1to5"].append(jm("natural"))
                 else:
-                    t["style"]["chat_short"].append(float(m.get("words", 999) <= 80))
-                    t["style"]["chat_no_manual_steps"].append(1.0 - m.get("numbered_steps", 0.0))
+                    t["style"]["chat_short"].append(float(sm.get("words", 999) <= 80))
+                    t["style"]["chat_no_manual_steps"].append(1.0 - sm.get("numbered_steps", 0.0))
                     t["style"]["chat_natural_1to5"].append(jm("natural"))
             elif task == "judge":
                 j = llm_server.first_json(reply) or {}

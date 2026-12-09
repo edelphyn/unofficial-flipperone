@@ -50,7 +50,11 @@ def pull(name, paths):
     ssh, root = node(name)
     if ssh is None:
         return
-    rsync(["--relative", *[f"{ssh}:{root}/./{p}" for p in paths], "./"])
+    # one path at a time, no --relative: macOS's openrsync rejects the /./ form ("unrequested file-list name")
+    for p in paths:
+        dst = ROOT / p
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        rsync([f"{ssh}:{root}/{p.rstrip('/')}", str(dst.parent) + "/"])
     print(f"pulled {', '.join(paths)} from {name}", flush=True)
 
 
