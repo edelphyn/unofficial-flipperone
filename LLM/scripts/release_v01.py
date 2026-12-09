@@ -409,13 +409,16 @@ def _strip_upstream_vocab(f, d, base):
     shutil.copy2(f, d)
 
 
-def scan_ok(stage):
+def scan_ok(stage, base=None):
+    """base: the upstream checkpoint folder (its tokenizer vocab is not scanned); looked up in train_sft's CFG
+    when not given (that import needs torch, which the Ultra environments may lack)."""
     import publish_code
     txt = stage.parent / (stage.name + "-text")
     shutil.rmtree(txt, ignore_errors=True)
     m = stage.parent.parent.name  # runs/release/<model>/stage/<repo>
-    import train_sft  # base model folders (CFG[m]["base"])
-    base = Path(train_sft.CFG[m]["base"]) if m in train_sft.CFG else None
+    if base is None:
+        import train_sft  # base model folders (CFG[m]["base"])
+        base = Path(train_sft.CFG[m]["base"]) if m in train_sft.CFG else None
     if m == "inkling":
         base = ROOT / "models/inkling-2-mini"  # the original checkpoint (CFG points at the bf16 staging copy)
     for f in stage.rglob("*"):

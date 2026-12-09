@@ -320,10 +320,10 @@ def upload():
         f"# {S['title']}: full weights\n\nThe merged weights of "
         f"[{S['title']}](https://huggingface.co/{R.OWNER}/{repo}), a fine-tune of "
         f"[{BASE_REPO}](https://huggingface.co/{BASE_REPO}) (revision `{BASE_REV[:7]}`), in the original checkpoint "
-        f"layout (the fine-tuned layers in bf16). For running it, use the GGUF in the {S['title']} repository.\n\n"
+        f"layout (the fine-tuned attention layers in fp32, where the small fine-tuning change survives exactly). For running it, use the GGUF in the {S['title']} repository.\n\n"
         f"Released under **CC BY-NC 4.0** (copy in `LICENSE`). Upstream: {S['label']} by {S['maker']}, "
         f"{S['upstream_license_name']} (copy in `UPSTREAM-LICENSE`).\n")
-    if not (R.scan_ok(st) and R.scan_ok(raw)):
+    if not (R.scan_ok(st, base=Path(BASE)) and R.scan_ok(raw, base=Path(BASE))):
         return False
     api = HfApi()
     R.log(f"[{KEY}] uploading {R.OWNER}/{repo}")
