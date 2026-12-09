@@ -38,6 +38,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # v0.2 (user 2026-12-09): branch llm_0.2, from its own worktree so the v0.1 checkout (branch LLM) is untouched
 GIT_CHECKOUT = Path.home() / "unofficial-flipperone-llm02"
 GIT_BRANCH, GIT_DIR = "llm_0.2", "LLM"
+# the docs website (a Hugging Face Space) is v0.1's until v0.2 ships: the v0.2 copy publishes code only
+PUBLISH_SITE = False
 STATE = ROOT / "data/.publish"
 DENY_FILE = Path.home() / ".config/flipper-publish/deny_patterns"
 # (source, destination in the repo); directories are copied recursively without caches.
@@ -166,9 +168,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="publish-") as tmp:
         code, site = Path(tmp) / "code", Path(tmp) / "site"
         stage(code)
-        subprocess.run([sys.executable, str(ROOT / "scripts/build_docs_site.py"), "--out", str(site)],
-                       check=True, capture_output=True)
-        hits = scan(code) + scan(site)
+        if PUBLISH_SITE:
+            subprocess.run([sys.executable, str(ROOT / "scripts/build_docs_site.py"), "--out", str(site)],
+                           check=True, capture_output=True)
+        hits = scan(code) + (scan(site) if PUBLISH_SITE else [])
         if hits:
             log(f"REFUSED: {len(hits)} file(s) failed the scan, nothing uploaded:")
             for h in hits[:20]:
@@ -176,7 +179,7 @@ def main():
             sys.exit(1)
         n = sum(1 for p in code.rglob("*") if p.is_file())
         jobs = []
-        for name, d in (("code", code), ("site", site)):
+        for name, d in (("code", code), ("site", site))[:2 if PUBLISH_SITE else 1]:
             h, stamp = tree_hash(d), STATE / f"{name}.sha256"
             if a.force or not stamp.exists() or stamp.read_text().strip() != h:
                 jobs.append((name, d, h, stamp))
