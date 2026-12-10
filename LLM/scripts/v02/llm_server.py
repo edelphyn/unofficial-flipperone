@@ -32,10 +32,19 @@ MODELS = {
                                 "z13": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf",
                                 "laptop": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf"},
                        "extra": {}, "slots": 8, "ctx": 16384},
+    # 16 GB tier student candidates at the size they would ship (user, 2026-12-10: test gpt-oss-20b vs Inkling 2 Mini)
+    "gpt-oss-20b": {"label": "gpt-oss-20b (OpenAI, Apache-2.0), MXFP4 (as released), reasoning effort low",
+                    "gguf": {"laptop": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-mxfp4.gguf",
+                             "z13": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-mxfp4.gguf"},
+                    "extra": {"chat_template_kwargs": {"reasoning_effort": "low"}}, "slots": 8, "ctx": 16384},
+    "inkling-2-mini-iq3": {"label": "Inkling 2 Mini 26B (Thinking Machines, Apache-2.0), UD-IQ3_XXS (the 16 GB tier size)",
+                           "gguf": {"laptop": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-IQ3_XXS.gguf",
+                                    "z13": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-IQ3_XXS.gguf"},
+                           "extra": {}, "slots": 8, "ctx": 16384},
     "inkling-2-small": {"label": "Inkling 2 Small 594B (Thinking Machines, Apache-2.0), UD-Q4_K_XL",
                         "gguf": {"mac": "flipper-one-llm/models/inkling-2-small-gguf/UD-Q4_K_XL/"
                                         "Inkling-2-Small-UD-Q4_K_XL-00001-of-00009.gguf"},
-                        "extra": {}, "slots": 4, "ctx": 16384},
+                        "extra": {}, "slots": 8, "ctx": 16384},
     "gemma-4-31b": {"label": "Gemma 4 31B (Google, Apache-2.0), Q8_0",
                     "gguf": {"mac": "flipper-one-llm/models/gemma-4-31b-gguf/gemma-4-31B-it-Q8_0.gguf",
                              "spark": "flipper-one-llm/models/gemma-4-31b-gguf/gemma-4-31B-it-Q8_0.gguf"},
@@ -47,14 +56,14 @@ MODELS = {
     "mistral-large-4": {"label": "Mistral Large 4 1T (Mistral AI, Mistral Ecosystem open-weight license), UD-Q2_K_XL",
                         "gguf": {"mac": "flipper-one-llm/models/mistral-large-4-gguf/UD-Q2_K_XL/"
                                         "Mistral-Large-4-1T-A52B-UD-Q2_K_XL-00001-of-00009.gguf"},
-                        "extra": {}, "slots": 4, "ctx": 16384},
+                        "extra": {}, "slots": 8, "ctx": 16384},
     "mistral-large-3": {"label": "Mistral Large 3 675B (Mistral AI, Apache-2.0), UD-Q4_K_XL",
                         "gguf": {"mac": "flipper-one-llm/models/mistral-large-3-gguf/UD-Q4_K_XL/"
                                         "Mistral-Large-3-675B-Instruct-2512-UD-Q4_K_XL-00001-of-00008.gguf"},
-                        "extra": {}, "slots": 4, "ctx": 16384},
+                        "extra": {}, "slots": 8, "ctx": 16384},
     "ergo": {"label": "Amazon Ergo 1.1T (Amazon, Ergo open-weight license), IQ2_S",
              "gguf": {"mac": "flipper-one-llm/models/ergo-gguf/Ergo-IQ2_S-00001-of-00009.gguf"},
-             "extra": {}, "slots": 4, "ctx": 16384},
+             "extra": {}, "slots": 8, "ctx": 16384},
 }
 SERVER = {"mac": "flipper-one-v02/tools/llama.cpp/build-metal/bin/llama-server",
           "spark": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server",

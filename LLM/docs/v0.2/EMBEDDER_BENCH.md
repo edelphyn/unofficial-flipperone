@@ -4,37 +4,43 @@ A hit means the exact passage a question was written from came back (its neighbo
 
 Test sets: **teacher** = held-out teacher questions, written while reading the passage (they reuse its words, which flatters keyword search); **real** = short user-typed queries written by a different model without the passage in view (`gen_real_queries.py`), the better guide to real use.
 
-## real (340 questions)
+## real (972 questions)
 
 | Method | recall@1 | recall@5 | recall@10 | MRR@10 | code | core | net | radio | security (r@5) |
 |---|---|---|---|---|---|---|---|---|---|
-| gemma-300m | 0.20 | 0.37 | 0.47 | 0.28 | 0.28 | 0.41 | 0.34 | 0.41 | 0.48 |
-| gemma-300m@int8 | 0.20 | 0.37 | 0.47 | 0.27 | 0.28 | 0.41 | 0.34 | 0.41 | 0.48 |
-| gemma-300m-ft | 0.19 | 0.36 | 0.45 | 0.26 | 0.29 | 0.34 | 0.31 | 0.48 | 0.43 |
-| gemma-300m-ft@int8 | 0.19 | 0.36 | 0.45 | 0.26 | 0.29 | 0.34 | 0.31 | 0.48 | 0.43 |
-| gemma-300m-ft+bm25 | 0.17 | 0.36 | 0.43 | 0.25 | 0.24 | 0.42 | 0.33 | 0.41 | 0.48 |
-| gemma-300m+bm25 | 0.15 | 0.34 | 0.42 | 0.23 | 0.22 | 0.41 | 0.31 | 0.37 | 0.43 |
-| arctic-s | 0.15 | 0.30 | 0.38 | 0.22 | 0.19 | 0.29 | 0.29 | 0.39 | 0.43 |
-| arctic-s@int8 | 0.15 | 0.29 | 0.38 | 0.22 | 0.18 | 0.29 | 0.29 | 0.39 | 0.43 |
-| arctic-s+bm25 | 0.14 | 0.33 | 0.40 | 0.22 | 0.24 | 0.34 | 0.31 | 0.41 | 0.41 |
-| arctic-s-ft+bm25 | 0.15 | 0.30 | 0.40 | 0.22 | 0.20 | 0.36 | 0.31 | 0.32 | 0.35 |
-| arctic-s-ft | 0.15 | 0.30 | 0.38 | 0.21 | 0.23 | 0.26 | 0.26 | 0.41 | 0.41 |
-| arctic-s-ft@int8 | 0.15 | 0.30 | 0.39 | 0.21 | 0.24 | 0.26 | 0.26 | 0.41 | 0.43 |
-| arctic-xs-ft | 0.15 | 0.31 | 0.36 | 0.21 | 0.23 | 0.32 | 0.28 | 0.41 | 0.35 |
-| arctic-xs-ft@int8 | 0.15 | 0.31 | 0.36 | 0.21 | 0.23 | 0.32 | 0.28 | 0.41 | 0.35 |
-| e5-small-ft+bm25 | 0.15 | 0.29 | 0.36 | 0.21 | 0.19 | 0.33 | 0.29 | 0.37 | 0.30 |
-| arctic-xs-ft+bm25 | 0.14 | 0.31 | 0.39 | 0.21 | 0.20 | 0.32 | 0.33 | 0.37 | 0.39 |
-| arctic-xs+bm25 | 0.13 | 0.31 | 0.39 | 0.21 | 0.22 | 0.33 | 0.28 | 0.37 | 0.41 |
-| e5-small+bm25 | 0.14 | 0.28 | 0.37 | 0.20 | 0.19 | 0.33 | 0.28 | 0.35 | 0.30 |
-| arctic-xs@int8 | 0.12 | 0.29 | 0.34 | 0.18 | 0.20 | 0.29 | 0.29 | 0.35 | 0.39 |
-| e5-small-ft | 0.12 | 0.26 | 0.35 | 0.18 | 0.17 | 0.30 | 0.28 | 0.35 | 0.26 |
-| arctic-xs | 0.11 | 0.28 | 0.34 | 0.18 | 0.19 | 0.29 | 0.29 | 0.35 | 0.39 |
-| e5-small-ft@int8 | 0.12 | 0.26 | 0.35 | 0.18 | 0.17 | 0.30 | 0.28 | 0.35 | 0.26 |
-| e5-small | 0.12 | 0.24 | 0.32 | 0.17 | 0.16 | 0.29 | 0.26 | 0.24 | 0.30 |
-| e5-small@int8 | 0.12 | 0.24 | 0.33 | 0.17 | 0.17 | 0.29 | 0.26 | 0.24 | 0.30 |
-| bm25 | 0.12 | 0.22 | 0.28 | 0.16 | 0.12 | 0.29 | 0.22 | 0.26 | 0.24 |
+| gemma-300m-both-ft | 0.24 | 0.47 | 0.57 | 0.34 | 0.39 | 0.48 | 0.52 | 0.57 | 0.43 |
+| gemma-300m-both-ft@int8 | 0.24 | 0.46 | 0.57 | 0.34 | 0.39 | 0.48 | 0.51 | 0.57 | 0.43 |
+| gemma-300m-real-ft@int8 | 0.21 | 0.43 | 0.55 | 0.31 | 0.37 | 0.43 | 0.46 | 0.56 | 0.42 |
+| gemma-300m-real-ft | 0.21 | 0.43 | 0.55 | 0.31 | 0.37 | 0.43 | 0.46 | 0.56 | 0.42 |
+| gemma-300m-both-ft+bm25 | 0.22 | 0.41 | 0.53 | 0.30 | 0.35 | 0.43 | 0.47 | 0.48 | 0.38 |
+| gemma-300m-real-ft+bm25 | 0.20 | 0.41 | 0.52 | 0.29 | 0.33 | 0.44 | 0.48 | 0.49 | 0.40 |
+| gemma-300m | 0.19 | 0.38 | 0.47 | 0.27 | 0.32 | 0.42 | 0.40 | 0.45 | 0.38 |
+| gemma-300m@int8 | 0.19 | 0.38 | 0.47 | 0.27 | 0.32 | 0.42 | 0.40 | 0.45 | 0.38 |
+| gemma-300m-ft | 0.18 | 0.36 | 0.44 | 0.25 | 0.29 | 0.39 | 0.38 | 0.47 | 0.30 |
+| gemma-300m-ft@int8 | 0.18 | 0.36 | 0.44 | 0.25 | 0.29 | 0.39 | 0.38 | 0.47 | 0.30 |
+| gemma-300m-ft+bm25 | 0.17 | 0.36 | 0.44 | 0.25 | 0.28 | 0.41 | 0.38 | 0.47 | 0.32 |
+| gemma-300m+bm25 | 0.18 | 0.34 | 0.42 | 0.25 | 0.27 | 0.38 | 0.36 | 0.41 | 0.31 |
+| arctic-s+bm25 | 0.15 | 0.32 | 0.40 | 0.23 | 0.25 | 0.34 | 0.36 | 0.39 | 0.28 |
+| arctic-s-ft+bm25 | 0.15 | 0.31 | 0.40 | 0.22 | 0.24 | 0.35 | 0.36 | 0.36 | 0.27 |
+| arctic-s | 0.15 | 0.32 | 0.39 | 0.22 | 0.22 | 0.35 | 0.36 | 0.44 | 0.31 |
+| arctic-s@int8 | 0.15 | 0.32 | 0.39 | 0.22 | 0.22 | 0.35 | 0.36 | 0.45 | 0.31 |
+| arctic-xs-ft+bm25 | 0.15 | 0.31 | 0.38 | 0.21 | 0.23 | 0.34 | 0.35 | 0.39 | 0.28 |
+| e5-small-ft+bm25 | 0.14 | 0.31 | 0.38 | 0.21 | 0.25 | 0.32 | 0.35 | 0.43 | 0.24 |
+| arctic-s-ft | 0.14 | 0.31 | 0.39 | 0.21 | 0.24 | 0.34 | 0.35 | 0.40 | 0.26 |
+| arctic-s-ft@int8 | 0.14 | 0.31 | 0.39 | 0.21 | 0.24 | 0.34 | 0.35 | 0.39 | 0.27 |
+| arctic-xs+bm25 | 0.14 | 0.30 | 0.38 | 0.21 | 0.24 | 0.35 | 0.31 | 0.37 | 0.27 |
+| arctic-xs-ft | 0.14 | 0.31 | 0.37 | 0.21 | 0.24 | 0.35 | 0.32 | 0.39 | 0.27 |
+| arctic-xs-ft@int8 | 0.14 | 0.31 | 0.37 | 0.21 | 0.24 | 0.35 | 0.31 | 0.39 | 0.27 |
+| e5-small+bm25 | 0.15 | 0.29 | 0.37 | 0.21 | 0.24 | 0.34 | 0.27 | 0.36 | 0.25 |
+| arctic-xs@int8 | 0.12 | 0.29 | 0.36 | 0.19 | 0.23 | 0.34 | 0.28 | 0.34 | 0.28 |
+| arctic-xs | 0.12 | 0.29 | 0.36 | 0.19 | 0.23 | 0.34 | 0.28 | 0.34 | 0.28 |
+| e5-small-ft | 0.12 | 0.27 | 0.35 | 0.18 | 0.20 | 0.30 | 0.26 | 0.38 | 0.24 |
+| e5-small | 0.12 | 0.25 | 0.33 | 0.18 | 0.19 | 0.29 | 0.24 | 0.31 | 0.24 |
+| e5-small-ft@int8 | 0.11 | 0.27 | 0.34 | 0.18 | 0.20 | 0.30 | 0.26 | 0.38 | 0.23 |
+| e5-small@int8 | 0.12 | 0.25 | 0.33 | 0.18 | 0.19 | 0.29 | 0.24 | 0.32 | 0.23 |
+| bm25 | 0.12 | 0.23 | 0.29 | 0.17 | 0.17 | 0.29 | 0.22 | 0.27 | 0.20 |
 
-Searching all packs at once (no pack routing), recall@10: gemma-300m 0.40, gemma-300m-ft 0.38, arctic-s 0.32, arctic-s-ft 0.32, arctic-xs-ft 0.29, e5-small-ft 0.28, arctic-xs 0.28, e5-small 0.25.
+Searching all packs at once (no pack routing), recall@10: gemma-300m-both-ft 0.50, gemma-300m-real-ft 0.47, gemma-300m 0.41, gemma-300m-ft 0.37, arctic-s 0.33, arctic-s-ft 0.33, arctic-xs-ft 0.30, arctic-xs 0.30, e5-small-ft 0.28, e5-small 0.28.
 
 ## teacher (974 questions)
 
@@ -43,21 +49,25 @@ Searching all packs at once (no pack routing), recall@10: gemma-300m 0.40, gemma
 | gemma-300m-ft | 0.78 | 0.95 | 0.97 | 0.85 | 0.92 | 0.93 | 0.96 | 1.00 | 0.98 |
 | gemma-300m-ft@int8 | 0.78 | 0.95 | 0.97 | 0.85 | 0.92 | 0.93 | 0.96 | 0.99 | 0.98 |
 | gemma-300m-ft+bm25 | 0.78 | 0.95 | 0.97 | 0.85 | 0.93 | 0.93 | 0.95 | 0.98 | 0.99 |
+| gemma-300m-both-ft+bm25 | 0.77 | 0.95 | 0.97 | 0.85 | 0.94 | 0.95 | 0.94 | 0.98 | 0.98 |
 | gemma-300m+bm25 | 0.75 | 0.93 | 0.96 | 0.82 | 0.92 | 0.92 | 0.91 | 0.98 | 0.97 |
+| gemma-300m-both-ft@int8 | 0.73 | 0.93 | 0.97 | 0.82 | 0.90 | 0.91 | 0.93 | 0.98 | 0.99 |
+| gemma-300m-both-ft | 0.73 | 0.93 | 0.97 | 0.82 | 0.90 | 0.91 | 0.93 | 0.98 | 0.98 |
 | gemma-300m | 0.73 | 0.92 | 0.95 | 0.81 | 0.88 | 0.90 | 0.92 | 0.98 | 0.97 |
 | gemma-300m@int8 | 0.73 | 0.92 | 0.95 | 0.81 | 0.88 | 0.90 | 0.92 | 0.98 | 0.97 |
-| arctic-s-ft+bm25 | 0.72 | 0.92 | 0.96 | 0.81 | 0.87 | 0.91 | 0.92 | 0.98 | 0.93 |
+| arctic-s-ft+bm25 | 0.72 | 0.91 | 0.96 | 0.81 | 0.87 | 0.91 | 0.92 | 0.98 | 0.93 |
 | e5-small-ft+bm25 | 0.72 | 0.92 | 0.95 | 0.81 | 0.89 | 0.91 | 0.90 | 0.99 | 0.96 |
 | arctic-xs-ft+bm25 | 0.71 | 0.92 | 0.95 | 0.80 | 0.88 | 0.92 | 0.90 | 0.97 | 0.95 |
 | arctic-s-ft@int8 | 0.70 | 0.90 | 0.93 | 0.79 | 0.84 | 0.90 | 0.90 | 0.98 | 0.96 |
 | arctic-s-ft | 0.70 | 0.90 | 0.93 | 0.79 | 0.84 | 0.90 | 0.90 | 0.98 | 0.96 |
 | arctic-s+bm25 | 0.69 | 0.90 | 0.94 | 0.78 | 0.85 | 0.88 | 0.91 | 0.98 | 0.93 |
-| e5-small+bm25 | 0.69 | 0.90 | 0.94 | 0.78 | 0.87 | 0.90 | 0.87 | 0.97 | 0.94 |
+| e5-small+bm25 | 0.69 | 0.90 | 0.94 | 0.78 | 0.87 | 0.89 | 0.87 | 0.97 | 0.94 |
 | e5-small-ft@int8 | 0.68 | 0.90 | 0.93 | 0.77 | 0.85 | 0.88 | 0.90 | 0.95 | 0.97 |
 | e5-small-ft | 0.68 | 0.90 | 0.93 | 0.77 | 0.85 | 0.87 | 0.90 | 0.95 | 0.97 |
-| arctic-xs-ft | 0.68 | 0.88 | 0.93 | 0.77 | 0.83 | 0.86 | 0.89 | 0.97 | 0.94 |
 | arctic-xs-ft@int8 | 0.68 | 0.88 | 0.93 | 0.77 | 0.83 | 0.86 | 0.89 | 0.97 | 0.94 |
+| arctic-xs-ft | 0.68 | 0.88 | 0.93 | 0.77 | 0.83 | 0.86 | 0.89 | 0.97 | 0.94 |
 | arctic-xs+bm25 | 0.68 | 0.88 | 0.93 | 0.76 | 0.83 | 0.87 | 0.86 | 0.96 | 0.93 |
+| gemma-300m-real-ft+bm25 | 0.66 | 0.89 | 0.94 | 0.76 | 0.86 | 0.87 | 0.90 | 0.93 | 0.94 |
 | bm25 | 0.66 | 0.86 | 0.91 | 0.75 | 0.82 | 0.83 | 0.85 | 0.93 | 0.93 |
 | arctic-s | 0.65 | 0.85 | 0.90 | 0.73 | 0.80 | 0.83 | 0.88 | 0.94 | 0.90 |
 | arctic-s@int8 | 0.64 | 0.85 | 0.90 | 0.73 | 0.79 | 0.83 | 0.87 | 0.94 | 0.90 |
@@ -65,16 +75,20 @@ Searching all packs at once (no pack routing), recall@10: gemma-300m 0.40, gemma
 | e5-small@int8 | 0.63 | 0.84 | 0.89 | 0.72 | 0.77 | 0.82 | 0.83 | 0.95 | 0.91 |
 | arctic-xs | 0.62 | 0.82 | 0.86 | 0.70 | 0.74 | 0.80 | 0.83 | 0.93 | 0.91 |
 | arctic-xs@int8 | 0.62 | 0.82 | 0.86 | 0.70 | 0.74 | 0.80 | 0.83 | 0.93 | 0.91 |
+| gemma-300m-real-ft | 0.53 | 0.77 | 0.83 | 0.63 | 0.71 | 0.72 | 0.79 | 0.85 | 0.86 |
+| gemma-300m-real-ft@int8 | 0.53 | 0.77 | 0.83 | 0.63 | 0.71 | 0.72 | 0.79 | 0.85 | 0.86 |
 
-Searching all packs at once (no pack routing), recall@10: gemma-300m-ft 0.96, gemma-300m 0.95, arctic-s-ft 0.92, e5-small-ft 0.92, arctic-xs-ft 0.92, arctic-s 0.89, e5-small 0.88, arctic-xs 0.85.
+Searching all packs at once (no pack routing), recall@10: gemma-300m-ft 0.96, gemma-300m-both-ft 0.96, gemma-300m 0.95, arctic-s-ft 0.92, e5-small-ft 0.92, arctic-xs-ft 0.92, arctic-s 0.89, e5-small 0.88, arctic-xs 0.85, gemma-300m-real-ft 0.80.
 
 | Model | from | dim | int8 bytes/passage | queries/s (laptop RTX 5070) |
 |---|---|---|---|---|
-| arctic-xs | Snowflake/snowflake-arctic-embed-xs | 384 | 388 | 17603.8 |
-| arctic-s | Snowflake/snowflake-arctic-embed-s | 384 | 388 | 11641.5 |
-| e5-small | intfloat/e5-small-v2 | 384 | 388 | 6172.7 |
-| gemma-300m | google/embeddinggemma-300m | 768 | 772 | 1913.5 |
-| arctic-xs-ft | fine-tuned: data/v02/emb-ft/arctic-xs | 384 | 388 | 16251.0 |
-| arctic-s-ft | fine-tuned: data/v02/emb-ft/arctic-s | 384 | 388 | 10016.4 |
-| e5-small-ft | fine-tuned: data/v02/emb-ft/e5-small | 384 | 388 | 13061.8 |
-| gemma-300m-ft | fine-tuned: data/v02/emb-ft/gemma-300m | 768 | 772 | 1925.8 |
+| arctic-xs | Snowflake/snowflake-arctic-embed-xs | 384 | 388 | 18286.4 |
+| arctic-s | Snowflake/snowflake-arctic-embed-s | 384 | 388 | 12224.6 |
+| e5-small | intfloat/e5-small-v2 | 384 | 388 | 7868.3 |
+| gemma-300m | google/embeddinggemma-300m | 768 | 772 | 2111.3 |
+| arctic-xs-ft | fine-tuned: data/v02/emb-ft/arctic-xs | 384 | 388 | 14750.2 |
+| arctic-s-ft | fine-tuned: data/v02/emb-ft/arctic-s | 384 | 388 | 10643.4 |
+| e5-small-ft | fine-tuned: data/v02/emb-ft/e5-small | 384 | 388 | 12888.0 |
+| gemma-300m-ft | fine-tuned: data/v02/emb-ft/gemma-300m | 768 | 772 | 2105.7 |
+| gemma-300m-real-ft | fine-tuned: data/v02/emb-ft/gemma-300m-real | 768 | 772 | 2101.2 |
+| gemma-300m-both-ft | fine-tuned: data/v02/emb-ft/gemma-300m-both | 768 | 772 | 2114.1 |

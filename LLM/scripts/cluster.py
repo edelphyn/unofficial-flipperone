@@ -351,6 +351,15 @@ def cycle(dry=False):
     ns = nodes()
     now = time.time()
     by_id = {t["id"]: t for t in q["tasks"]}
+    # attached devices (machines.json caps "probe", e.g. the Tiiny on the Mac): what the device reports, for the dashboard
+    for n, node in ns.items():
+        if node.get("probe"):
+            rc, out = run_on(node, node["probe"], timeout=20)
+            try:
+                ms = [d.get("id") for d in json.loads(out.strip().splitlines()[-1]).get("data", [])]
+                node["_status"] = ("loaded: " + ", ".join(ms)) if ms else "no model loaded"
+            except (ValueError, IndexError, AttributeError):
+                node["_status"] = "device not answering"
     # 1. running and download jobs: still going?
     for t in q["tasks"] + q.setdefault("downloads", []):
         if t["state"] != "running":
@@ -466,6 +475,12 @@ def cycle(dry=False):
             continue
         if start > now + 60 or any(by_id[d]["state"] != "done" for d in deps_of(t, q["tasks"], ns)):
             continue
+        # "after_started" (user, 2026-12-10: train v0.2 smallest tier first): may start only once each of these jobs
+        # has started (running or done), so a larger tier never starts ahead of a smaller one, yet no machine idles
+        waiting = [d for d in t.get("after_started", []) if by_id.get(d, {}).get("state") not in ("running", "done")]
+        if waiting:
+            t["plan"]["note"] = "waits until these have started: " + ", ".join(waiting[:4]) + (" ..." if len(waiting) > 4 else "")
+            continue
         # hard rule (2026-12-09): never start on a slot a running job still holds, whatever the estimates say.
         # A progress bar's ETA can read "under a minute" while the last items still run: v02-bake-style-gptoss
         # started on the Spark's GPU beside Gemma's run and the memory guard had to kill it.
@@ -495,7 +510,7 @@ def cycle(dry=False):
     STATE.parent.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps({
         "updated": q["updated"], "leader": mesh.me(), "epoch": q.get("epoch", 0),
-        "nodes": {n: {k: v for k, v in d.items() if k not in ("ssh", "root", "_has")} for n, d in ns.items()},
+        "nodes": {n: {k: v for k, v in d.items() if k not in ("ssh", "root", "_has", "probe")} for n, d in ns.items()},
         "tasks": q["tasks"], "downloads": q["downloads"][-20:]}, indent=1))
 
 

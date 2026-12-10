@@ -75,18 +75,22 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Build the knowledge packs (search index)", ["v02-packs"]),
              ("Teacher writes test and training questions (2 machines)", ["v02-qgen-spark", "v02-qgen-mac"]),
              ("Compare teachers per task: 9 open models from 6 labs",
-              ["v02-llama-mac", "v02-dl-gptoss", "v02-dl-laguna", "v02-dl-inkling-mini-laptop", "v02-dl-gemma31",
+              ["v02-llama-mac", "v02-dl-gptoss", "v02-dl-laguna", "v02-dl-inkling-mini-laptop", "v02-dl-inkling-mini", "v02-dl-laguna-spark", "v02-laguna-copy", "v02-teacher-copy", "v02-dl-gemma31",
                "v02-dl-mistral-small4", "v02-dl-mistral-large3", "v02-dl-inkling-small", "v02-dl-mistral-large4",
                "v02-dl-ergo", "v02-bake-suite", "v02-bake-gptoss", "v02-bake-laguna", "v02-bake-inkling-mini",
                "v02-bake-gemma31", "v02-bake-mistral-small4", "v02-bake-mistral", "v02-bake-inkling-small",
-               "v02-bake-mistral-large4", "v02-bake-ergo", "v02-bake-style-gptoss", "v02-bake-style-laguna", "v02-bake-cmd-spark", "v02-bake-cmd-z13", "v02-bake-cmd-mac", "v02-judge-early-spark", "v02-judge-early-laguna-spark", "v02-bake-gather", "v02-bake-judge", "v02-bake-judge-spark",
+               "v02-bake-mistral-large4", "v02-bake-ergo", "v02-bake-style-gptoss", "v02-bake-style-laguna", "v02-bake-cmd-spark", "v02-bake-cmd-z13", "v02-bake-cmd-mac", "v02-judge-early-spark", "v02-judge-early-laguna-spark", "v02-judge-stage-early", "v02-judge-early2-spark", "v02-judge-stage3", "v02-judge-early3-spark", "v02-bake-retry-gptoss", "v02-bake-gather", "v02-bake-judge", "v02-bake-judge-spark",
                "v02-bake-score"]),
              ("Embed the knowledge packs (4 candidate models)", ["v02-embed"]),
-             ("Second model checks the questions (the comparison's best judge)", ["v02-qcheck"]),
-             ("Pick the embedding model (retrieval test, then fine-tune)",
-              ["v02-embed-bench", "v02-real-queries", "v02-emb-stage", "v02-embed-ft", "v02-emb-pull"]),
+             ("Second model checks the questions (Laguna S 2.1, another family than the writer)", ["v02-qcheck-spark", "v02-qcheck-z13", "v02-qcheck-pull", "v02-dedupe", "v02-dedupe-pull"]),
+             ("Pick the embedding model (retrieval test, then fine-tune on realistic queries)",
+              ["v02-embed-bench", "v02-real-queries", "v02-emb-stage", "v02-embed-ft", "v02-emb-pull", "v02-real-heldout-spark", "v02-real-train-spark", "v02-embed-bench2", "v02-embed-final", "v02-pack-vectors", "v02-embed-ft-real", "v02-emb-pull3", "v02-emb-pull2", "v02-embfinal-push", "v02-real-pull", "v02-real-stage", "v02-real-train-z13", "v02-real-train-move", "v02-real-train-pull"]),
              ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
-             ("Generate and check the training data", ["v02-gen"])]
+             ("Real command output from an isolated lab network (Linux and security tools)", ["v02-lab-commands"]),
+             ("Generate and check the training data (teacher writes, another family checks)",
+              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag2-z13"]),
+             ("16 GB tier: memory test of Delphyn Mini Indian (gpt-oss-20b) and Mini Antarctic with the RAG",
+              ["v02-dl-gptoss20b", "v02-mem-16gb"])]
 
 
 def prog_of(p):

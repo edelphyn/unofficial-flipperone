@@ -1,7 +1,9 @@
 # Delphyn v0.2: plan
 
-Status: in progress (2026-12-09): sources, packs and the teacher questions are done; the teacher comparison is
-running. Nothing has been trained yet.
+Status: in progress (2026-12-10): sources, packs (with fine-tuned EmbeddingGemma vectors), the checked teacher
+questions and the lab command outputs are done; the teacher comparison is on its last model; the first training
+data (grounded RAG answers) is written and being checked. 16 models planned (Delphyn Mini Indian added).
+Nothing has been trained yet.
 
 Companion documents in this folder:
 
@@ -83,17 +85,29 @@ independent checker/judge on the Mac once v0.1 is done (no model grades its own 
 The teacher and the checker are now picked per task by the teacher comparison (`TEACHER_COMPARISON.md`,
 9 open models), replacing the gpt-oss / Laguna split above once its results are in.
 
-**Embedder (user, 2026-12-09): stock EmbeddingGemma 300M** (`google/embeddinggemma-300m`), vectors stored as
-int8 (no measurable loss). The fine-tune gained on teacher-written questions (recall@1 0.73 -> 0.78) but not on
-realistic user queries (0.20 -> 0.19), so it is not used. More realistic queries are being generated: every
-held-out passage (the test set) and ~3,000 from training passages (for a later retrieval fine-tune or a
-reranker). The same embedder replaces v0.1's `bge-small-en-v1.5` (BAAI) for deduplication.
+**Embedder (user, 2026-12-10: "do whatever gives the best result"): EmbeddingGemma 300M fine-tuned on the
+train split's teacher questions + realistic queries** (`embed_finetune.py --data both`, saved as
+`data/v02/emb-ft/gemma-300m-both`), vectors stored as int8 (no measurable loss). On the 972 held-out realistic
+queries: recall@1 0.19 -> 0.24, recall@5 0.38 -> 0.47 against stock (`EMBEDDER_BENCH.md`). The first fine-tune
+(teacher questions only) did not help on realistic queries; adding ~2,600 realistic training queries did. The
+fine-tuned model ships with the packs; as a Gemma derivative it keeps Google's Gemma terms. Stock EmbeddingGemma
+stays the deduplication embedder.
 
 ## Training length (user, 2026-12-09)
 
-All 15 v0.2 models (the 12 Delphyn models and the three Ultras) train their **full schedule**, like
+All 16 v0.2 models (the 13 Delphyn models and the three Ultras) train their **full schedule**, like
 the long v0.1 runs: no time box on any model. `train_sft.py` and `train_ultra.py` still accept `--max-hours`,
 but no v0.2 job passes it, and the Ultras' 2-hour cap from v0.1 is gone.
+
+**New 16 GB option (user, 2026-12-10): Delphyn Mini Indian = gpt-oss-20b** (OpenAI, Apache-2.0, MXFP4), beside
+Mini Arctic and Mini Antarctic. The 16 GB Flipper One leaves ~13 GB for the model process (OS + services
+~0.5-1 GB, RAG ~0.7 GB, headroom ~1 GB); its context size is set from a CPU memory measurement
+(`scripts/v02/mem_probe.py`). It is the same family as the main teacher, so no gpt-oss model checks or judges it.
+
+**Order (user, 2026-12-10): smallest to largest.** The 4 GB tier trains first, then the 8 GB tier, then the
+16 GB tier, then the Ultras (80 GB). The training jobs go into the cluster queue in that order, and a tier's jobs
+may only start once every job of the smaller tiers has started. That way a free machine never sits idle, and
+no larger model starts ahead of a smaller one.
 
 ## 4. Machines (user rules, 2026-12-09)
 
@@ -104,6 +118,8 @@ but no v0.2 job passes it, and the Ultras' 2-hour cap from v0.1 is gone.
   - Framework (RTX 5070): embedding the knowledge packs, small-model training and evals.
   - Z13 (CPU): downloads, corpus parsing, indexing, deduplication, lab containers.
   - Mac Studio (after v0.1): the largest models, second teacher/judge.
+  - Tiiny Pocket Lab (2026-12-10, on the Mac's USB): an extra model server (gpt-oss-120b) for data generation;
+    a separate machine in the cluster queue, only for jobs written for it.
 - One heavy GPU/RAM job per machine; the Spark runs with the memory guard and watchdog.
 - v0.2 work lives in `~/flipper-one-v02` (its own copy of the project, own runs/logs, local git), so nothing
   touches the v0.1 release while it finishes.
@@ -121,9 +137,13 @@ but no v0.2 job passes it, and the Ultras' 2-hour cap from v0.1 is gone.
 
 ### After the teacher comparison (proposed 2026-12-09)
 
+Early start (user, 2026-12-10): the Spark starts generating while the Mac models finish, with the current leader
+per task. First: grounded RAG answers by gpt-oss-120b (medium), `scripts/v02/gen_rag_answers.py`. A task is
+redone with another teacher if the final comparison picks one.
+
 1. Pick the teacher and the checker per task from the comparison (no model checks its own family's output).
 2. Check the ~6,000 teacher questions with that checker (`v02-qcheck`); drop the failures.
-3. Re-embed the knowledge packs with stock EmbeddingGemma (the core pack gained the STE passages), privacy scan,
+3. Re-embed the knowledge packs with the fine-tuned EmbeddingGemma (done 2026-12-10), privacy scan,
    upload the packs to the public Hugging Face dataset.
 4. Generate the training data per area with the chosen teachers: grounded RAG answers (do and teach) and
    "not in the sources" answers; code (C, Rust, Python), run and tested in the lab containers; log analysis
@@ -131,8 +151,9 @@ but no v0.2 job passes it, and the Ultras' 2-hour cap from v0.1 is gone.
    output); casual chat. Technical answers follow `STYLE.md`.
    Every example passes the checker, the style checks and deduplication.
 5. Security database once the abuse.ch key arrives (`SECURITY_DB.md`).
-6. Confirm the 15 base models and each tier's context budget; download what is missing.
-7. Train all 15 (25% sample, 1 epoch, full schedule, no time box), on the fastest free machine for each.
+6. Confirm the 16 base models and each tier's context budget; download what is missing.
+7. Train all 16 (25% sample, 1 epoch, full schedule, no time box), smallest tier first (4 GB, 8 GB, 16 GB, then
+   Ultra 80 GB), each on the fastest free machine.
 8. Evaluate each against its base on the held-out sets and the eval-only sets; then GGUF, cards, release.
 
 ## 6. Decisions (user, 2026-12-09)

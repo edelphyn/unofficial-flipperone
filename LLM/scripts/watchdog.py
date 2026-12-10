@@ -124,7 +124,7 @@ def cycle(state):
     except (OSError, ValueError):
         paused = set()
     for name, node in cluster.nodes().items():
-        if name in paused:
+        if name in paused or node.get("via"):  # via: a device on another machine (its host is watched)
             state.pop(name, None)
             continue
         st = state.setdefault(name, {})

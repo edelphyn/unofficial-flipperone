@@ -32,10 +32,12 @@ MODELS = {
 }
 PACK_NAMES = ["core", "code", "net", "radio", "security"]
 # fine-tuned versions (embed_finetune.py) join the candidates as "<model>-ft", same prefixes, local folder
+# (embed_finetune.py --data real|both saves "<model>-real" / "<model>-both", registered as "<model>-real-ft" etc.)
 for _k in list(MODELS):
-    _d = ROOT / "data/v02/emb-ft" / _k
-    if (_d / "config.json").exists():
-        MODELS[f"{_k}-ft"] = (str(_d), *MODELS[_k][1:])
+    for _tag in ("", "-real", "-both"):
+        _d = ROOT / "data/v02/emb-ft" / f"{_k}{_tag}"
+        if (_d / "config.json").exists():
+            MODELS[f"{_k}{_tag}-ft"] = (str(_d), *MODELS[_k][1:])
 
 
 def doc_text(prefix, title, text):

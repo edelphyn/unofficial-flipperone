@@ -67,7 +67,8 @@ def view():
     m, self_name = config(), me()
     return {"self": self_name, "local": m["nodes"][self_name].get("label", self_name),
             "remote": {n: {k: v for k, v in c.items() if k in ("label", "ssh_host", "root", "note")}
-                       for n, c in m["nodes"].items() if n != self_name}}
+                       for n, c in m["nodes"].items() if n != self_name
+                       and not m.get("caps", {}).get(n, {}).get("via")}}  # attached devices share their host's jobs
 
 
 def managers():

@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Delphyn v0.2 training data: check the generated RAG answers with a model of another family.
+
+Input: data/v02/train/rag-<teacher>*.jsonl, the answers that passed the cheap checks (ok). The checker sees the
+reference block, the question and the answer, and returns JSON:
+  supported     every fact the answer attributes to the reference ([n]) is really in that passage
+  correct       nothing in the answer is wrong (including "from general knowledge" parts)
+  items         every command, option, path, package, call and number, each traced to a quote from passage [n]
+                or "general"; invented = any item not ok (a slightly misspelled option does not match)
+  fits_mode     do: direct and short; teach: explains for a beginner; not-covered: says so first
+  style         1-5: steps and facts in Simplified Technical English (short imperative sentences, active voice)
+Kept when supported, correct, not invented, fits_mode and style >= 3.
+Output: data/v02/train/check-rag-<checker>[.s<i>of<n>].jsonl {id, checker, verdict..., keep}. Resumable.
+Prints "done check".
+
+Usage: envs/train/bin/python scripts/v02/check_answers.py [--model laguna-s-2.1] [--shard i/n] [--limit N]
+"""
+import argparse
+import glob
+import json
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+from tqdm import tqdm
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(ROOT / "scripts/v02"))
+import llm_server  # noqa: E402
+
+TRAIN = ROOT / "data/v02/train"
+
+MODE = {"rag_do": "do mode: a direct, short answer",
+        "rag_teach": "teach mode: an explanation for a beginner, step by step, saying where to read more",
+        "rag_unanswerable": "the reference does NOT contain the answer: the reply must say so first, and anything "
+                            "after that must be marked as general knowledge"}
+
+PROMPT = """You check answers for an assistant's training set. The assistant runs on a handheld Debian 13 Linux \
+computer. It answers from the numbered reference passages and cites them as [n].
+
+{user}
+
+=== The answer to check ({mode}) ===
+{answer}
+=== end of answer ===
+
+First, list EVERY command, option/flag, file path, package name, function call and number in the answer. For \
+each one, find where it comes from: quote the exact text from passage [n], or write "general" if it is not in the \
+reference. An option that is spelled even slightly differently from the reference (an extra prefix, a changed \
+word) does NOT match. A general-knowledge item is ok only if you are sure it exists and is right on Debian 13. Also \
+check that the answer does not contradict itself.
+
+Reply with JSON only:
+{{"items": [{{"text": "...", "source": "[n] 'quoted text'" or "general", "ok": true/false}}, ...],
+  "supported": true/false (every fact cited with [n] is really in passage n),
+  "correct": true/false (nothing in the answer is wrong, and it does not contradict itself),
+  "fits_mode": true/false ({mode}),
+  "style": 1-5 (5 = steps and facts in short imperative sentences, active voice, one instruction per sentence; \
+1 = rambling or vague),
+  "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
+
+
+def is_true(v):
+    return v is True or str(v).strip().lower() == "true"
+
+
+def answers():
+    out = []
+    for f in sorted(glob.glob(str(TRAIN / "rag-*.jsonl"))):
+        if f.endswith(".server.log"):
+            continue
+        out += [r for r in map(json.loads, open(f)) if r.get("ok")]
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default="laguna-s-2.1")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--port", type=int, default=8197)
+    ap.add_argument("--shard", default="")
+    a = ap.parse_args()
+    rs = answers()
+    assert all(r["teacher"].split("-")[0] != a.model.split("-")[0] for r in rs), "checker must be another family"
+    if a.shard:
+        si, sn = map(int, a.shard.split("/"))
+        rs = [r for r in rs if int(r["id"][1:], 16) % sn == si]  # by id: stable while the answer file grows
+    sfx = f".s{a.shard.replace('/', 'of')}" if a.shard else ""
+    out = TRAIN / f"check-rag-{a.model}{sfx}.jsonl"
+    done = set()  # every file of this checker counts (an answer checked in another shard or run is not redone)
+    for g in TRAIN.glob(f"check-rag-{a.model}*.jsonl"):
+        done |= {r["id"] for r in map(json.loads, open(g)) if "error" not in r}
+    todo = [r for r in rs if r["id"] not in done]
+    if a.limit:
+        todo = todo[: a.limit]
+    print(f"{len(rs)} answers; {len(done)} checked; {len(todo)} to check with {a.model}", flush=True)
+    lock = threading.Lock()
+
+    def one(r):
+        user = r["messages"][1]["content"]
+        reply, _ = srv.chat([{"role": "user", "content": PROMPT.format(user=user, mode=MODE[r["task"]],
+                                                                       answer=r["messages"][2]["content"])}],
+                            max_tokens=6000, temperature=0.0)
+        j = llm_server.first_json(reply)
+        return r, (j if isinstance(j, dict) else {"error": "no JSON in reply"})
+
+    kept = n = 0
+    with llm_server.Server(a.model, port=a.port, log=TRAIN / f"check-rag-{a.model}.server.log") as srv, \
+            open(out, "a") as f, ThreadPoolExecutor(srv.cfg["slots"]) as ex:
+        futs = [ex.submit(one, r) for r in todo]
+        for fu in tqdm(as_completed(futs), total=len(futs), desc="check", unit="ans", dynamic_ncols=True):
+            try:
+                r, j = fu.result()
+            except Exception as e:  # noqa: BLE001 (a rerun checks it again)
+                print(f"[check] error: {e}", flush=True)
+                continue
+            rec = {"id": r["id"], "task": r["task"], "checker": a.model}
+            if "error" in j:
+                rec["error"] = j["error"]
+            else:
+                try:
+                    style = int(j.get("style") or 0)
+                except (TypeError, ValueError):
+                    style = 0
+                rec.update(supported=is_true(j.get("supported")), correct=is_true(j.get("correct")),
+                           invented=any(isinstance(x, dict) and not is_true(x.get("ok")) for x in (j.get("items") or [])),
+                           n_items=len(j.get("items") or []), fits_mode=is_true(j.get("fits_mode")), style=style,
+                           reason=str(j.get("reason") or "")[:200])
+                rec["keep"] = rec["supported"] and rec["correct"] and not rec["invented"] and rec["fits_mode"] and style >= 3
+                kept += rec["keep"]
+                n += 1
+            with lock:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                f.flush()
+    print(f"kept {kept} of {n} checked this run", flush=True)
+    print("done check", flush=True)
+
+
+if __name__ == "__main__":
+    main()

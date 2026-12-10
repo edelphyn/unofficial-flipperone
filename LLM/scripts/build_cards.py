@@ -126,7 +126,7 @@ LICENSE = {
 
 # card template -> Hugging Face repo
 REPOS = {"gemma": "delphyn-mini-pacific", "lfm3": "delphyn-nano-atlantic",
-         "inkling": "delphyn-mini-antarctic",
+         "inkling": "delphyn-mini-antarctic", "gptoss20": "delphyn-mini-indian",
          "granite": "delphyn-micro-pacific", "lfm25": "delphyn-nano-pacific",
          "e4b": "delphyn-mini-atlantic", "dory": "delphyn-micro-antarctic",
          "gemma26": "delphyn-mini-arctic",

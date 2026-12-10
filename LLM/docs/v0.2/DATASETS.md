@@ -28,8 +28,12 @@ download · `ask` = needs permission or a user decision · `excluded` = not used
 
 | Source | Use | Open? | Status | Notes |
 |---|---|---|---|---|
-| Teacher-generated examples (gpt-oss-120b, Apache-2.0) | T | Open (ours) | ok | answers, teach explanations, RAG-grounded Q&A, code, log analysis; checked by a second model; no Claude outputs, no Chinese-model outputs |
+| Teacher-generated examples (gpt-oss-120b, Apache-2.0; per task the teacher the comparison picks) | T | Open (ours) | in progress | answers, teach explanations, RAG-grounded Q&A, code, log analysis; checked by a model of another family; no Claude outputs, no Chinese-model outputs |
+| Teacher questions (~5,900, gpt-oss-120b, from pack passages) | T, E | Open (ours) | ok (2026-12-09) | split train / held-out by passage; checked by Laguna S 2.1 (5,846 kept); 5 near-duplicates dropped |
+| Grounded RAG answers (gpt-oss-120b medium; do, teach, "not covered") | T | Open (ours) | in progress (2026-12-10) | 4,840 from the checked train questions; automatic checks, then Laguna S 2.1 checks every command, option and number against the passages |
+| Realistic search queries (gpt-oss-120b) | T, E | Open (ours) | ok (2026-12-10) | how users really type; ~970 held-out (retrieval test), ~2,600 train (embedder fine-tune) |
 | Lab-generated logs and outputs (our containers) | T, E | Open (ours) | ok | real services and scripted scenarios, known ground truth |
+| Lab command outputs (169 Linux and security commands, isolated lab network with no internet) | T | Open (ours) | ok (2026-12-10) | Debian 13 containers; scans only of lab hosts; host details scrubbed |
 | Execution-checked code tasks (ours) | T, E | Open (ours) | ok | compiled and tested in the lab |
 | v0.1 non-tool examples (answers, clarify, teach variants) | T | Open (ours) | verify | only after removing tool calls, `escalate`, and the ~12 third-party-probing examples |
 | v0.1 knowledge base build (our parsed sources) | R | as each source | ok | starting corpus; each source below |
@@ -177,9 +181,11 @@ download · `ask` = needs permission or a user decision · `excluded` = not used
 
 | Model | Role | License | Notes |
 |---|---|---|---|
-| gpt-oss-120b (OpenAI) | teacher | Apache-2.0 | on the Spark |
-| Laguna S 2.1 (Poolside) | checker / judge | OpenMDW | on the Mac after v0.1 |
-| Embedding model (to choose: Snowflake arctic-embed, EmbeddingGemma, Nomic, E5) | RAG + dedup | Apache-2.0 / Gemma terms / MIT | replaces v0.1's BAAI bge |
+| gpt-oss-120b (OpenAI) | teacher (questions, realistic queries, RAG answers so far) | Apache-2.0 | Spark (and the Tiiny box on the Mac) |
+| Laguna S 2.1 (Poolside) | checker / judge | OpenMDW | Z13 and Spark |
+| The 9 teacher candidates (`TEACHER_COMPARISON.md`) | per-task teacher and judges | per model | final pick after the comparison |
+| EmbeddingGemma 300M fine-tuned (ours, from google/embeddinggemma-300m) | RAG search (ships with the packs) | Gemma terms | fine-tuned on the train split's teacher questions + realistic queries (2026-12-10) |
+| EmbeddingGemma 300M (stock) | deduplication | Gemma terms | replaces v0.1's BAAI bge |
 
 ## 10. Excluded on principle
 

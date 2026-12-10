@@ -825,6 +825,7 @@ def cluster_html(mlabel):
                            if t.get("remaining_h") is not None else "") + ")" for t in mine) or '<span class="muted">idle</span>'
         nrows += (f'<tr><td><b>{e(mlabel.get(n, node.get("label", n)))}</b>'
                   + ('<br><span class="pill bad">unreachable</span>' if node.get("_unreachable") else "")
+                  + (f'<br><span class="muted">{e(node["_status"])}</span>' if node.get("_status") else "")
                   + f'</td><td>{cur}</td><td>{len(nxt)}</td></tr>')
     pend = [t for t in tasks if t["state"] == "pending"]
     prow = ""

@@ -46,6 +46,14 @@ def pairs():
     return rows
 
 
+def real_pairs():
+    """Realistic search queries written for TRAIN-split passages (gen_real_queries.py --split train); the held-out
+    set (real_queries.jsonl) is the test and is never trained on."""
+    f = GEN / "real_queries-train.jsonl"
+    return [{"question": r["query"], "pack": r["pack"], "passage_id": int(r["passage_id"])}
+            for r in map(json.loads, open(f))] if f.exists() else []
+
+
 def hard_negative(db, q, gold):
     words = re.findall(r"[A-Za-z0-9_.-]{3,}", q)[:16]
     m = " OR ".join(f'"{w}"' for w in words) or '"linux"'
@@ -63,9 +71,12 @@ def main():
 
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default=",".join(HP))
+    ap.add_argument("--data", default="teacher", choices=["teacher", "real", "both"],
+                    help="teacher questions, realistic queries (real_queries-train.jsonl), or both")
     a = ap.parse_args()
-    rows = pairs()
-    print(f"{len(rows)} training pairs from the train split", flush=True)
+    tag = "" if a.data == "teacher" else f"-{a.data}"  # saved as <model><tag>, benchmarked as <model><tag>-ft
+    rows = (pairs() if a.data != "real" else []) + (real_pairs() if a.data != "teacher" else [])
+    print(f"{len(rows)} training pairs from the train split ({a.data})", flush=True)
     dbs = {p: sqlite3.connect(E.PACKS / f"{p}.db") for p in E.PACK_NAMES}
 
     def passage(pack, pid):
@@ -79,7 +90,7 @@ def main():
     random.Random(5).shuffle(trip)
     print(f"{len(trip)} triplets (question, passage, keyword look-alike)", flush=True)
     for key in a.models.split(","):
-        out = FT / key
+        out = FT / f"{key}{tag}"
         if (out / "config.json").exists():
             print(f"[ft] {key}: already trained", flush=True)
             continue
@@ -92,7 +103,7 @@ def main():
         loss = (losses.CachedMultipleNegativesRankingLoss(model, mini_batch_size=mini) if mini
                 else losses.MultipleNegativesRankingLoss(model))
         args = SentenceTransformerTrainingArguments(
-            output_dir=str(FT / f"{key}.run"), num_train_epochs=ep, per_device_train_batch_size=bs, learning_rate=lr,
+            output_dir=str(FT / f"{key}{tag}.run"), num_train_epochs=ep, per_device_train_batch_size=bs, learning_rate=lr,
             warmup_ratio=0.1, bf16=True, batch_sampler=BatchSamplers.NO_DUPLICATES, logging_steps=20,
             save_strategy="no", report_to=[], seed=5, dataloader_drop_last=True)
         t0 = time.time()

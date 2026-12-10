@@ -109,6 +109,7 @@ Zero firmware docs (GPL-3.0) are in.
 |---|---|---|---|
 | 4 GB Flipper One | 8K | ~1,500 tokens | 3-4 |
 | 8 GB Flipper One | 16K | ~3,000 tokens | 5-6 |
+| 16 GB Flipper One (Mini models on the CPU) | 16-32K, set per model from its memory test | ~3,000-6,000 tokens | 5-8 |
 | Ultra (desktop/server) | 32K+ | ~6,000 tokens | 8-10 |
 
 ## 6. Embedding model (non-Chinese)
@@ -118,6 +119,17 @@ size): Snowflake arctic-embed-xs/s (Apache-2.0, US), Google EmbeddingGemma-300m 
 embed-text v1.5 (Apache-2.0, US), Microsoft E5-small-v2 (MIT). Excluded: BAAI bge (Chinese), Jina
 (German, but the v3+ license is non-commercial), Alibaba GTE (Chinese). Vectors stored int8 (4x smaller
 than float32, small recall loss).
+
+**Chosen (2026-12-10): EmbeddingGemma 300M, fine-tuned** on the train split's teacher questions plus ~2,600
+realistic search queries. On ~970 held-out realistic queries it finds the right passage first 24% of the time
+(stock: 19%) and in the top 5 47% (stock: 38%); the int8 vectors lose nothing measurable (`EMBEDDER_BENCH.md`).
+The vectors are in every pack (`vectors` table, int8 + per-vector scale; the `meta` table names the embedder
+and its query/document prefixes). The fine-tuned model ships with the packs under the Gemma terms.
+
+**Memory on the 16 GB Flipper One.** The device has no dedicated GPU memory: the OS and services
+(~0.5-1 GB under load), the RAG (embedder ~0.3 GB, all packs ~0.35 GB) and ~1 GB of headroom share the 16 GB
+with the model, which leaves ~13 GB for the model process. Each Mini CPU model's context size is set from a
+CPU-only memory test with a full reference block (`scripts/v02/mem_probe.py`).
 
 ## 7. Training for RAG
 
@@ -132,7 +144,10 @@ Most training examples carry a `<reference>` block, built from the real packs, s
 
 Generation: the teacher (gpt-oss-120b) writes realistic questions *from* passages (so each has a known
 answer source), answers them with citations, and a second model (Laguna S 2.1) checks that every cited claim
-is in the cited passage. Distractors are the next search results for the same question (hard negatives), not
+is in the cited passage. As built (2026-12-10, `gen_rag_answers.py`, `check_answers.py`): the reference holds
+the right passage and 4 search look-alikes in random order; about 1 in 6 questions also gets a copy with the
+right passage withheld ("not covered"). The checker traces every command, option, path and number to a quote
+from a passage or to correct general knowledge; one miss rejects the answer. Distractors are the next search results for the same question (hard negatives), not
 random text.
 
 ## 8. Testing

@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-05",
+ "updated": "2026-12-10",
  "release": "Hugging Face, non-commercial license; one shared tool set for every model, plus a generic `escalate` tool whose target the user configures",
  "tiers": [
   {
@@ -17,8 +17,8 @@
   {
    "flipper": "16 GB + 128 GB UFS",
    "default": "user's choice on the NPU (RKLLM): Delphyn Mini Pacific = Gemma 4 E2B (faster, 7.3 GB file) or Delphyn Mini Atlantic = Gemma 4 E4B (smarter, ~10.5 GB file est.)",
-   "bigger": "user's choice (CPU): Delphyn Mini Arctic = Gemma 4 26B A4B or Delphyn Mini Antarctic = Inkling 2 Mini (user 2026-12-04/05); or any configured target",
-   "ram": "E2B ~8 GB / E4B ~11.5 GB est. in use; Inkling ~13.2 GB peak when swapped in (one model at a time)"
+   "bigger": "user's choice (CPU): Delphyn Mini Arctic = Gemma 4 26B A4B or Delphyn Mini Antarctic = Inkling 2 Mini (user 2026-12-04/05) or Delphyn Mini Indian = gpt-oss-20b (user 2026-12-10); or any configured target",
+   "ram": "E2B ~8 GB / E4B ~11.5 GB est. in use; Inkling ~13.2 GB peak when swapped in (one model at a time); gpt-oss-20b ~12.1 GB of weights, peak being measured (v02-mem-16gb); the model process must stay within ~13 GB (OS + services, RAG and headroom take the rest)"
   }
  ],
  "models": [
@@ -127,6 +127,19 @@
    "status": "UD-IQ3_XXS downloading (2026-12-03) for the RAM measurement and a base eval vs Inkling",
    "open": "Base eval vs Inkling and RAM measurement still run (to report, not to gate); fine-tune with Inkling in v0.1; RKLLM can't run a 26B MoE in 16 GB, so CPU only",
    "release_name": "Delphyn Mini Arctic"
+  },
+  {
+   "name": "gpt-oss-20b",
+   "delphyn_name": "Delphyn Mini Indian",
+   "repo": "delphyn-mini-indian",
+   "role": "16 GB Flipper One: CPU option beside Mini Arctic and Mini Antarctic (user 2026-12-10: 'just add OSS as an option')",
+   "maker": "OpenAI (US)",
+   "released": "2025-08-05",
+   "license": "Apache 2.0",
+   "size": "21B total, ~3.6B active (MoE); MXFP4 as released, ~12.1 GB GGUF",
+   "runtime": "CPU via llama.cpp, MXFP4; the fine-tune is quantized back to MXFP4 (the experts are trained from bf16)",
+   "context": "set from the CPU memory measurement (data/v02/mem/gpt-oss-20b.json) so the process stays within ~13 GB",
+   "notes": "same family as the main v0.2 teacher (gpt-oss-120b); its answers are never judged or checked by a gpt-oss model"
   }
  ],
  "shared": [
