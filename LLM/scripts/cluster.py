@@ -466,6 +466,14 @@ def cycle(dry=False):
             continue
         if start > now + 60 or any(by_id[d]["state"] != "done" for d in deps_of(t, q["tasks"], ns)):
             continue
+        # hard rule (2026-12-09): never start on a slot a running job still holds, whatever the estimates say.
+        # A progress bar's ETA can read "under a minute" while the last items still run: v02-bake-style-gptoss
+        # started on the Spark's GPU beside Gemma's run and the memory guard had to kill it.
+        holder = next((o["id"] for o in q["tasks"] if o["state"] == "running" and o.get("node") == n
+                       and o.get("slot", "gpu") == t.get("slot", "gpu") and not o.get("trained")), None)
+        if holder:
+            t["plan"]["note"] = f"waits for {holder} to free the {t.get('slot', 'gpu')} slot"
+            continue
         log(f"start {t['id']} on {n} (planned finish {t['plan']['finish']})")
         if dry:
             continue
