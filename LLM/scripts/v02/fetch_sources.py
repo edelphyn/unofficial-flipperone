@@ -105,11 +105,25 @@ def fetch_url(s, d):
 
 
 def fetch_man(s, d):
-    subprocess.run(["podman", "start", "flab-deb"], capture_output=True)
-    n = run(["podman", "exec", "flab-deb", "bash", "-c", MAN_DUMP], timeout=7200).strip()
+    box = "flab-mansec" if s["id"] == "man-debian-sec" else "flab-deb"
+    subprocess.run(["podman", "start", box], capture_output=True)
+    n = run(["podman", "exec", box, "bash", "-c", MAN_DUMP], timeout=7200).strip()
     shutil.rmtree(d, ignore_errors=True)
-    run(["podman", "cp", "flab-deb:/tmp/man_dump", str(d)])
-    ver = run(["podman", "exec", "flab-deb", "cat", "/etc/debian_version"]).strip()
+    run(["podman", "cp", f"{box}:/tmp/man_dump", str(d)])
+    ver = run(["podman", "exec", box, "cat", "/etc/debian_version"]).strip()
+    if s["id"] != "man-debian":  # keep only pages the main man-debian dump doesn't have
+        have = {f.name for f in (RAW / "man-debian").glob("*.txt")}
+        rows = [l for l in (d / "_pages.tsv").read_text().splitlines() if l]
+        keep = [l for l in rows if f"{l.split(chr(9))[0]}.txt" not in have]
+        for l in rows:
+            if l not in keep:
+                (d / f"{l.split(chr(9))[0]}.txt").unlink(missing_ok=True)
+        (d / "_pages.tsv").write_text("".join(l + "\n" for l in keep))
+        used = {l.split("\t")[1] for l in keep}
+        for f in (d / "_copyright").iterdir():
+            if f.name not in used:
+                f.unlink()
+        n = len(keep)
     return {"pages": int(n), "debian": ver}
 
 

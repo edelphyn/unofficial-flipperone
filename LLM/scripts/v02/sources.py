@@ -39,6 +39,14 @@ src("man-debian", "core", "Debian 13 man pages (sections 1, 5, 7, 8)", "man", "d
     "per package (GPL, BSD, MIT, man-pages licenses); Debian main only (DFSG-free)", ("debmain",),
     "the authors of each package (license: /usr/share/doc/<package>/copyright, recorded per page)",
     note="pages only from packages in Debian main (the image also enables contrib/non-free: those are skipped)")
+# user 2026-12-09: the models must know basic Linux and security commands (nmap etc.). Tools the lab image lacks
+# (tcpdump, ncat, gpg, dig, mtr, ufw, fail2ban, WireGuard, Lynis, ClamAV, AIDE, auditd...) come from a fresh
+# debian:trixie container (flab-mansec, the lab image's keyring is outdated); pages already in man-debian are skipped.
+src("man-debian-sec", "core", "Debian 13 man pages: network and security tools", "man",
+    "debian:trixie (fresh image, network and security tools)",
+    "per package (GPL, BSD, MIT, man-pages licenses); Debian main only (DFSG-free)", ("debmain",),
+    "the authors of each package (license: /usr/share/doc/<package>/copyright, recorded per page)",
+    note="only pages not already in man-debian; Debian main only (nikto is non-free and is not included)")
 src("tldr", "core", "tldr-pages", "git", GH + "tldr-pages/tldr", "CC-BY-4.0",
     ("file", "LICENSE.md", r"Creative Commons Attribution 4\.0"),
     "tldr-pages contributors, CC BY 4.0", paths=["pages/common", "pages/linux"], exts={".md"})

@@ -39,6 +39,7 @@ download · `ask` = needs permission or a user decision · `excluded` = not used
 | Source | Use | License | Open? | Status |
 |---|---|---|---|---|
 | Debian 13 man pages (sections 1, 2, 3, 5, 7, 8) | R, T | per page (GPL, BSD, MIT, man-pages licenses) | Open | ok |
+| Debian 13 man pages: network and security tools (tcpdump, ncat, gpg, ufw, fail2ban, WireGuard, Lynis, ClamAV, AIDE, auditd, AppArmor...; 106 pages, 29 packages, Debian main only) | R, T | per page (GPL, BSD, MIT) | Open | ok (2026-12-09) |
 | Linux man-pages project | R | various permissive "verbatim" licenses | Open | ok |
 | tldr-pages | R, T | CC BY 4.0 | Open | ok |
 | systemd docs and man pages | R | LGPL-2.1+ | Open | ok |

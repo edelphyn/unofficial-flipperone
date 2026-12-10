@@ -251,7 +251,7 @@ def read_man(s, d):
             head = part.strip().splitlines()[0].strip() if part.strip() else ""
             yield (f"man {name}({sec}): {head.title()}", part.strip(),
                    f"https://manpages.debian.org/trixie/{pkg}/{name}.{sec}.en.html", f"code" if sec in "23" else None,
-                   f"Debian package {pkg}; license in licenses/man-debian/{pkg}")
+                   f"Debian package {pkg}; license in licenses/{s['id']}/{pkg}")
 
 
 def read_textfiles(s, d):
@@ -356,7 +356,7 @@ def read_wikipedia(s, d):
                 yield (doc if not head else f"{doc} > {head}"), b.strip(), s["url"][0]
 
 
-READERS = {"tldr": read_tldr, "man-debian": read_man, "gnu-manuals": read_textfiles, "glibc-manual": read_textfiles,
+READERS = {"tldr": read_tldr, "man-debian": read_man, "man-debian-sec": read_man, "gnu-manuals": read_textfiles, "glibc-manual": read_textfiles,
            "rfcs": read_textfiles, "cfr47": read_cfr, "ham-pools": read_ham, "wikipedia-ste": read_wikipedia, "attack": read_attack,
            "cisa-kev": read_kev, "sigma": read_sigma, "gtfobins": read_gtfobins}
 
@@ -389,7 +389,7 @@ def copy_licenses(s, st, d):
     dst = OUT / "licenses" / s["id"]
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True)
-    if s["id"] == "man-debian":
+    if s["fetch"] == "man":
         shutil.copytree(d / "_copyright", dst, dirs_exist_ok=True)
         return
     ev = (st.get("evidence") or "").split(":", 1)[0]
@@ -424,7 +424,7 @@ def main():
 
     for s in tqdm(todo, desc="packs", unit="src", dynamic_ncols=True):
         st, d, t0 = status[s["id"]], RAW / s["id"], time.time()
-        for c in {s["pack"], "code"} if s["id"] == "man-debian" else {s["pack"]}:  # rebuild this source's rows
+        for c in {s["pack"], "code"} if s["fetch"] == "man" else {s["pack"]}:  # rebuild this source's rows
             con = db(c)
             ids = [r[0] for r in con.execute("SELECT id FROM passages WHERE source=?", (s["id"],))]
             for i in ids:

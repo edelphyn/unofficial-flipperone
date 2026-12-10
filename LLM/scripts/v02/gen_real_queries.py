@@ -6,7 +6,8 @@ keyword search. These are written in three steps by a different model (Laguna S 
   1. with the passage: describe the situation of a user who needs it, in everyday words, no terms from the passage
   2. WITHOUT the passage: type what that user would type into the assistant (3-12 words, casual)
   3. with the passage: does it actually answer that query? (kept only if yes)
-Passages come from the held-out split only, so the embedder fine-tune never trains on them.
+Default: held-out passages only (the test set; the embedder fine-tune never trains on them). --split train writes
+a separate set from training passages (real_queries-train.jsonl) for a later retrieval fine-tune or reranker.
 Output: data/v02/gen/real_queries.jsonl {pack, passage_id, source, situation, query}. Prints "done real".
 
 Usage: envs/train/bin/python scripts/v02/gen_real_queries.py [--n 400] [--model laguna-s-2.1]
@@ -55,13 +56,13 @@ Does this passage contain the information needed to answer them (even if more co
 Reply with JSON only: {{"answers": true/false}}"""
 
 
-def heldout_passages():
+def passages(split="heldout"):
     seen, out = set(), []
     for f in sorted(GEN.glob("questions-*.jsonl")):
         for l in open(f):
             r = json.loads(l)
             k = (r["pack"], r["passage_id"])
-            if r.get("split") == "heldout" and r.get("usable") and k not in seen:
+            if r.get("split") == split and r.get("usable") and k not in seen:
                 seen.add(k)
                 out.append(r)
     return out
@@ -71,14 +72,17 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=400)
     ap.add_argument("--model", default="laguna-s-2.1")
+    ap.add_argument("--split", default="heldout", choices=["heldout", "train"])
+    ap.add_argument("--port", type=int, default=8194)
     a = ap.parse_args()
-    cands = heldout_passages()
+    out = OUT if a.split == "heldout" else GEN / "real_queries-train.jsonl"
+    cands = passages(a.split)
     random.Random(11).shuffle(cands)
-    done = {(json.loads(l)["pack"], json.loads(l)["passage_id"]) for l in open(OUT)} if OUT.exists() else set()
-    tried = GEN / "real_queries.tried.json"
+    done = {(json.loads(l)["pack"], json.loads(l)["passage_id"]) for l in open(out)} if out.exists() else set()
+    tried = GEN / ("real_queries.tried.json" if a.split == "heldout" else "real_queries-train.tried.json")
     skip = set(map(tuple, json.loads(tried.read_text()))) if tried.exists() else set()
     todo = [c for c in cands if (c["pack"], c["passage_id"]) not in done | skip][: max(0, a.n - len(done))]
-    print(f"{len(cands)} held-out passages; {len(done)} queries done; {len(todo)} to write", flush=True)
+    print(f"{len(cands)} {a.split} passages; {len(done)} queries done; {len(todo)} to write", flush=True)
     lock = threading.Lock()
 
     def one(c):
@@ -91,7 +95,7 @@ def main():
         j = llm_server.first_json(ok) or {}
         return c, sit.strip(), q, bool(j.get("answers")) and 2 <= len(q.split()) <= 20
 
-    with llm_server.Server(a.model, port=8194, log=GEN / "real_queries.server.log") as srv, open(OUT, "a") as f, \
+    with llm_server.Server(a.model, port=a.port, log=GEN / f"real_queries-{a.split}.server.log") as srv, open(out, "a") as f, \
             ThreadPoolExecutor(srv.cfg["slots"]) as ex:
         futs = [ex.submit(one, c) for c in todo]
         kept = 0
