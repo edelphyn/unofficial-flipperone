@@ -80,7 +80,13 @@ def main():
         suite = [i for i in suite if i["task"] in a.only.split(",")]
     OUT.mkdir(parents=True, exist_ok=True)
     out = OUT / f"{a.model}.jsonl"
-    done = {(r["id"], r.get("h")) for r in map(json.loads, open(out))} if out.exists() else set()
+    # a failed request (recorded with "error") is not done: it runs again, and its old line is dropped
+    recs = list(map(json.loads, open(out))) if out.exists() else []
+    done = {(r["id"], r.get("h")) for r in recs if "error" not in r}
+    if len(done) < len(recs):
+        keep = [r for r in recs if "error" not in r]
+        out.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in keep))
+        print(f"{len(recs) - len(keep)} failed requests from an earlier run will run again", flush=True)
     todo = [i for i in suite if (i["id"], item_hash(i)) not in done]  # a rebuilt suite's changed items run again
     print(f"{a.model}: {len(suite)} items, {len(done)} done, {len(todo)} to go", flush=True)
     if todo:
