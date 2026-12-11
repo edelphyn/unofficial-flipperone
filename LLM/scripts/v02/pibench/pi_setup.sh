@@ -9,7 +9,8 @@ DORY_SHA=ea9494b800d6cf0ddc09f2b6370c8e87f81113ee  # app/manifest.json engine.do
 W=~/pibench
 mkdir -p $W
 # the same SD card moves between boards: each Pi generation gets its own builds (a Pi 5 build won't run on a Pi 4)
-if tr -d '\0' </proc/device-tree/model | grep -q "Pi 5"; then BUILD=build-pi5; else BUILD=build; fi
+M=$(tr -d '\0' </proc/device-tree/model)
+case "$M" in *RK3588*) BUILD=build-rk3588 ;; *"Pi 5"*) BUILD=build-pi5 ;; *) BUILD=build ;; esac
 echo "[setup] $(tr -d '\0' </proc/device-tree/model), $(nproc) cores, kernel $(uname -r)"
 
 if command -v cmake gcc git tshark sysbench >/dev/null && id -nG | grep -qw wireshark; then

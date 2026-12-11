@@ -42,14 +42,21 @@ def board():
     each board gets its own llama.cpp builds (a Pi 5 build won't run on a Pi 4) and its own results file.
     The Pi 4 4 GB keeps the original names (build/, pi4.json)."""
     model = Path("/proc/device-tree/model").read_text().strip("\0 \n")
-    gen = 5 if "Pi 5" in model else 4
     total = next(int(l.split()[1]) * 1024 for l in open("/proc/meminfo") if l.startswith("MemTotal:"))
-    gb = next(n for n in (1, 2, 4, 8, 16, 32) if total <= n * 2**30)
-    return ("pi4" if gen == 4 and gb == 4 else f"pi{gen}-{gb}gb"), gen, gb
+    gb = next(n for n in (1, 2, 4, 8, 16, 32, 64) if total <= n * 2**30)
+    if "RK3588" in model:  # e.g. the MNT Pocket Reform's RCORE RK3588 module: a Rockchip board, not a Pi
+        return f"rk3588-{gb}gb", "rk3588", gb
+    gen = 5 if "Pi 5" in model else 4
+    return ("pi4" if gen == 4 and gb == 4 else f"pi{gen}-{gb}gb"), f"pi{gen}", gb
 
 
 BOARD, GEN, BOARD_GB = board()
-BUILD = "build" if GEN == 4 else f"build-pi{GEN}"
+BUILD = "build" if GEN == "pi4" else f"build-{GEN}"
+IS_PI = GEN.startswith("pi")
+# RK3588: 4 big (A76) + 4 little (A55) cores. The 4 threads go on the big cores, like the RK3576's 4 A72s (cpus 4-7).
+PIN = ["taskset", "-c", "4-7"] if GEN == "rk3588" else []
+COOL_C = 55 if IS_PI else 70  # the passively cooled Pocket Reform idles in the 60s
+WIFI = next((d.name for d in sorted(Path("/sys/class/net").iterdir()) if (d / "wireless").exists()), "wlan0")
 MAIN = W / "llama.cpp" / BUILD / "bin"
 DORY = W / "llama.cpp-dory" / BUILD / "bin"
 TIER_GB = {"nano": 4, "micro": 8, "mini": 16}         # Flipper One RAM per tier
@@ -101,28 +108,34 @@ def swapio():
 
 def preflight():
     """The load must be real: tshark has to capture on wlan0 without root (wireshark group)."""
-    r = subprocess.run(["tshark", "-i", "wlan0", "-a", "duration:3", "-q"], capture_output=True, text=True)
+    r = subprocess.run(["tshark", "-i", WIFI, "-a", "duration:3", "-q"], capture_output=True, text=True)
     if r.returncode != 0:
         log("FAILED preflight: tshark cannot capture on wlan0 as this user. On the Pi run: echo "
             "'wireshark-common wireshark-common/install-setuid boolean true' | sudo debconf-set-selections && "
             "sudo dpkg-reconfigure -f noninteractive wireshark-common && sudo usermod -aG wireshark $USER")
         log(r.stderr.strip()[-300:])
         raise SystemExit(1)
-    log("preflight: tshark captures on wlan0")
+    log(f"preflight: tshark captures on {WIFI}")
 
 
 def temp():
-    return float(sh("vcgencmd measure_temp").split("=")[1].rstrip("'C"))
+    if IS_PI:
+        return float(sh("vcgencmd measure_temp").split("=")[1].rstrip("'C"))
+    return max(int(z.read_text()) for z in Path("/sys/class/thermal").glob("thermal_zone*/temp")) / 1000
 
 
 def throttled():
-    return int(sh("vcgencmd get_throttled").split("=")[1], 16)
+    """Pi: vcgencmd flags. Other boards: 0x8 (soft temperature limit) at 85 C and up, where RK3588 kernels cap the clock."""
+    if IS_PI:
+        return int(sh("vcgencmd get_throttled").split("=")[1], 16)
+    return 0x8 if temp() >= 85 else 0
 
 
 def sysinfo():
     return {"board": Path("/proc/device-tree/model").read_text().strip("\0 \n"),
-            "arm_mhz": int(sh("vcgencmd measure_clock arm").split("=")[1]) // 1_000_000,
-            "arm_freq_config": sh("vcgencmd get_config arm_freq").split("=")[-1],
+            "arm_mhz": (int(sh("vcgencmd measure_clock arm").split("=")[1]) // 1_000_000 if IS_PI else
+                        max(int(f.read_text()) for f in Path("/sys/devices/system/cpu").glob("cpu*/cpufreq/cpuinfo_max_freq")) // 1000),
+            "arm_freq_config": sh("vcgencmd get_config arm_freq").split("=")[-1] if IS_PI else "",
             "governor": sh("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
             "kernel": sh("uname -r"), "mem_total_gb": round(meminfo("MemTotal") / 1e9, 2),
             "os": sh(". /etc/os-release; echo $PRETTY_NAME"),
@@ -149,7 +162,7 @@ class Load:
         self.procs = []
 
     def start(self, traffic=False):
-        self.procs.append(subprocess.Popen(["tshark", "-i", "wlan0", "-n", "-q", "-z", "io,stat,30"],
+        self.procs.append(subprocess.Popen(["tshark", "-i", WIFI, "-n", "-q", "-z", "io,stat,30"],
                                            stdout=open(OUT / "tshark.log", "w"), stderr=subprocess.STDOUT,
                                            start_new_session=True))
         url = ("https://huggingface.co/espressocheese/delphyn-mini-antarctic/resolve/main/"
@@ -166,7 +179,7 @@ class Load:
             p.stdout.readline()
             self.procs.append(p)
         self.ballast_gb = round(max(want, 0) / 1e9, 2)
-        log(f"flipper load on: tshark on wlan0{', ~16 Mbit/s download' if traffic else ''}, ballast {self.ballast_gb} GB -> "
+        log(f"flipper load on: tshark on {WIFI}{', ~16 Mbit/s download' if traffic else ''}, ballast {self.ballast_gb} GB -> "
             f"{meminfo() / 1e9:.2f} GB available")
         return {"traffic_mbit": 16 if traffic else 0, "ballast_gb": self.ballast_gb, "available_gb_at_start": round(meminfo() / 1e9, 2)}
 
@@ -177,6 +190,7 @@ class Load:
             except (ProcessLookupError, PermissionError):
                 pass
         sh("pkill -u $(id -u) -x tshark; pkill -u $(id -u) -x dumpcap")
+        self.procs = []
         self.procs = []
 
 
@@ -205,7 +219,7 @@ class Sampler(threading.Thread):
 
 def bench(mid, path, engine, reps):
     binp = (DORY if engine == "dory" else MAIN) / "llama-bench"
-    cmd = [str(binp), "-m", str(path), "-t", "4", "-p", "512", "-n", "128", "-r", str(reps), "-o", "json"]
+    cmd = PIN + [str(binp), "-m", str(path), "-t", "4", "-p", "512", "-n", "128", "-r", str(reps), "-o", "json"]
     log(f"{mid}: llama-bench pp512/tg128 x{reps}")
     s = Sampler(); s.start()
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
@@ -241,7 +255,7 @@ def hwm(pid):
 def serve(mid, path, engine, manifest, sampling):
     """The app's own request path (app/delphyn.py Engine.start + chat)."""
     port = 8181
-    cmd = [str((DORY if engine == "dory" else MAIN) / "llama-server"), "-m", str(path), "--jinja", "-c", "8192",
+    cmd = PIN + [str((DORY if engine == "dory" else MAIN) / "llama-server"), "-m", str(path), "--jinja", "-c", "8192",
            "--port", str(port), "--host", "127.0.0.1", "-np", "1", "--no-webui", "-ngl", "0", "-t", "4"]
     if engine == "dory":
         cmd += DORY_FLAGS
@@ -300,22 +314,43 @@ def serve(mid, path, engine, manifest, sampling):
     return out
 
 
-def cool(limit=55, maxwait=600):
+def cool(limit=None, maxwait=600):
+    limit = limit or COOL_C
     t0 = time.time()
     while temp() > limit and time.time() - t0 < maxwait:
         time.sleep(10)
     log(f"temperature {temp()} C, starting")
 
 
+def make_room(path, keep, spare_gb=2.0):
+    """Delete GGUFs under ~/models that this run doesn't use until the next download fits (largest first)."""
+    import pi_download
+    need = pi_download.size_of(pi_download.REPO[path.name], path.name) + spare_gb * 1e9
+    others = sorted((g for g in (H / "models").glob("*/*.gguf") if g not in keep), key=lambda g: -g.stat().st_size)
+    import shutil
+    while shutil.disk_usage(H).free < need and others:
+        g = others.pop(0)
+        log(f"card space: deleting {g.parent.name}/{g.name} ({g.stat().st_size / 1e9:.2f} GB; re-downloadable)")
+        g.unlink()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default=",".join(MODELS))
-    ap.add_argument("--conditions", default="idle,flipper,traffic")
+    ap.add_argument("--conditions", default="idle,flipper",
+                    help="idle,flipper[,traffic]: the traffic test (a ~16 Mbit/s download) knocked the Pi 4 off Wi-Fi twice")
+    ap.add_argument("--fetch", action="store_true",
+                    help="download each missing model just before its runs, first deleting GGUFs this run doesn't use "
+                         "when the card is short of space (the same card serves every board and can't hold every tier)")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--tier", choices=["nano", "micro", "mini"], default="nano",
                     help="a tier whose Flipper One has more RAM than this board runs idle only, no ballast, speed only "
                          "(e.g. micro on the 4 GB Pi 4: condition micro-idle)")
+    ap.add_argument("--board", default="", help="expected board tag (pi4, pi5-8gb, pi5-16gb): stop at once if another is in")
     a = ap.parse_args()
+    if a.board and a.board != BOARD:
+        log(f"FAILED: this job is for the {a.board} board, but the card is in the {BOARD}")
+        raise SystemExit(1)
     global BUDGET_GB
     table = {"nano": MODELS, "micro": MICRO, "mini": MINI}[a.tier]
     BUDGET_GB = BUDGETS[a.tier]  # the ballast leaves this much (+ slack) for the model
@@ -336,17 +371,22 @@ def main():
     log(f"swap stays on ({', '.join(l.split()[0] for l in open('/proc/swaps').read().splitlines()[1:]) or 'none'}); "
         "swapping is recorded per run")
     load = Load()
+    mids = a.models.split(",")
     try:
-        for cond in a.conditions.split(","):
-            cinfo = load.start(traffic=cond == "traffic") if cond in ("flipper", "traffic") else {}
-            key = cond if a.tier == "nano" else f"micro-{cond}"
-            res.setdefault("runs", {}).setdefault(key, {"condition": cinfo})["condition"] = cinfo
-            for mid in a.models.split(","):
-                f, engine, label = table[mid]
-                path = H / "models" / a.tier / f
-                if not path.exists():
-                    log(f"{mid}: {path} missing, skipped")
-                    continue
+        for mid in mids:  # model by model (each condition in turn), so --fetch keeps one tier's files at a time
+            f, engine, label = table[mid]
+            path = H / "models" / a.tier / f
+            if not path.exists() and a.fetch:
+                make_room(path, {H / "models" / a.tier / table[m][0] for m in mids})
+                import pi_download
+                pi_download.fetch(a.tier, pi_download.REPO[f], f)
+            if not path.exists():
+                log(f"{mid}: {path} missing, skipped")
+                continue
+            for cond in a.conditions.split(","):
+                cinfo = load.start(traffic=cond == "traffic") if cond in ("flipper", "traffic") else {}
+                key = cond if a.tier == "nano" else f"{a.tier}-{cond}"
+                res.setdefault("runs", {}).setdefault(key, {"condition": cinfo})["condition"] = cinfo
                 cool()
                 r = {"label": label, "file": f, "size_gb": round(path.stat().st_size / 1e9, 2),
                      "bench": bench(mid, path, engine, a.reps)}
@@ -356,7 +396,7 @@ def main():
                 res["runs"][key][mid] = r
                 res["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
                 rf.write_text(json.dumps(res, indent=1))
-            load.stop()
+                load.stop()
     finally:
         load.stop()
     log(f"results in {rf}")

@@ -34,6 +34,8 @@ BIG = MICRO + [  # then the rest, for a bigger board (CPU GGUFs only; .rkllm is 
     ("mini", "espressocheese/delphyn-mini-antarctic", "Delphyn-Mini-Antarctic-v0.1-IQ3_XXS.gguf"),
 ]
 
+REPO = {f: repo for repo, f in NANO} | {f: repo for _, repo, f in BIG}
+
 
 def size_of(repo, f):
     tree = json.load(urllib.request.urlopen(f"{HF}/api/models/{repo}/tree/main?recursive=true", timeout=60))

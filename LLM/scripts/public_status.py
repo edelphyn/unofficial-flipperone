@@ -153,7 +153,7 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
               ["v02-dl-gptoss20b", "v02-mem-16gb"]),
              ("Long-context memory test of the Indian picks (4 GB, 8 GB, 16 GB)", ["v02-mem-indian", "v02-mem-indian2", "v02-mem-indian3"]),
              ("Long-document data for the Indian models (whole documents and long logs, up to 256K tokens)",
-              ["v02-longdoc-logs-spark", "v02-longdoc-summary-spark", "v02-check-longdoc-z13"])]
+              ["v02-longdoc-logs-spark", "v02-longdoc-summary-spark", "v02-longdoc-summary-tiiny", "v02-longdoc-summary-spark2", "v02-check-longdoc-z13a", "v02-check-longdoc-z13"])]
 
 
 def prog_of(p):
