@@ -10,11 +10,18 @@ W=~/pibench
 mkdir -p $W
 echo "[setup] $(tr -d '\0' </proc/device-tree/model), $(nproc) cores, kernel $(uname -r)"
 
-echo "[setup] apt packages"
-sudo DEBIAN_FRONTEND=noninteractive apt-get update
-echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
-sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    build-essential cmake git ca-certificates curl tshark sysbench python3
+if command -v cmake gcc git tshark sysbench >/dev/null && id -nG | grep -qw wireshark; then
+    echo "[setup] apt packages and capture rights already in place"
+else  # needs sudo (Raspberry Pi OS trixie asks for the password: run while a sudo ticket is fresh, or set this up by hand)
+    echo "[setup] apt packages"
+    sudo DEBIAN_FRONTEND=noninteractive apt-get update
+    # tshark captures without root for members of the wireshark group (the benchmark's load runs as this user)
+    echo "wireshark-common wireshark-common/install-setuid boolean true" | sudo debconf-set-selections
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential cmake git ca-certificates curl tshark sysbench python3
+    sudo dpkg-reconfigure -f noninteractive wireshark-common
+    sudo usermod -aG wireshark "$USER"
+fi
 
 build() {  # $1 = source dir
     cmake -S "$1" -B "$1/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_CURL=OFF \

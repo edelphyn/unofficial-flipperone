@@ -10,7 +10,9 @@ Three conditions per model:
   traffic  separate test (llama-bench only): flipper + a steady ~16 Mbit/s download through the Wi-Fi, which
            costs the Pi 4 real CPU time (network stack, Wi-Fi interrupts, tshark dissecting every packet).
            Kept apart so the network does not muddy the main numbers; it shows what heavy traffic costs.
-Swap is switched off during the runs (restored at the end): a model either fits in RAM or fails.
+Swap stays on (no root needed); every run records pages swapped in/out, and a model that swapped is flagged.
+Needs no sudo: tshark captures as a member of the wireshark group (Debian's dumpcap setup); a preflight check
+fails the job at once if capture does not work.
 
 Per model and condition:
   1. llama-bench, 4 threads, pp512 / tg128, mmap (as the app runs it): the standard comparable numbers.
@@ -68,6 +70,24 @@ def meminfo(key="MemAvailable"):
     return 0
 
 
+def swapio():
+    """Pages swapped in and out since boot (/proc/vmstat)."""
+    v = dict(l.split() for l in open("/proc/vmstat"))
+    return int(v.get("pswpin", 0)), int(v.get("pswpout", 0))
+
+
+def preflight():
+    """The load must be real: tshark has to capture on wlan0 without root (wireshark group)."""
+    r = subprocess.run(["tshark", "-i", "wlan0", "-a", "duration:3", "-q"], capture_output=True, text=True)
+    if r.returncode != 0:
+        log("FAILED preflight: tshark cannot capture on wlan0 as this user. On the Pi run: echo "
+            "'wireshark-common wireshark-common/install-setuid boolean true' | sudo debconf-set-selections && "
+            "sudo dpkg-reconfigure -f noninteractive wireshark-common && sudo usermod -aG wireshark $USER")
+        log(r.stderr.strip()[-300:])
+        raise SystemExit(1)
+    log("preflight: tshark captures on wlan0")
+
+
 def temp():
     return float(sh("vcgencmd measure_temp").split("=")[1].rstrip("'C"))
 
@@ -106,7 +126,7 @@ class Load:
         self.procs = []
 
     def start(self, traffic=False):
-        self.procs.append(subprocess.Popen(["sudo", "tshark", "-i", "wlan0", "-n", "-q", "-z", "io,stat,30"],
+        self.procs.append(subprocess.Popen(["tshark", "-i", "wlan0", "-n", "-q", "-z", "io,stat,30"],
                                            stdout=open(OUT / "tshark.log", "w"), stderr=subprocess.STDOUT,
                                            start_new_session=True))
         url = ("https://huggingface.co/espressocheese/delphyn-mini-antarctic/resolve/main/"
@@ -133,7 +153,7 @@ class Load:
                 os.killpg(p.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError):
                 pass
-        sh("sudo pkill -x tshark; sudo pkill -x dumpcap")
+        sh("pkill -u $(id -u) -x tshark; pkill -u $(id -u) -x dumpcap")
         self.procs = []
 
 
@@ -143,6 +163,7 @@ class Sampler(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True)
         self.min_avail, self.max_temp, self.thr, self.go = 1e18, 0.0, 0, True
+        self.swap0 = swapio()
 
     def run(self):
         while self.go:
@@ -153,8 +174,10 @@ class Sampler(threading.Thread):
 
     def result(self):
         self.go = False
+        sin, sout = (b - a for a, b in zip(self.swap0, swapio()))
         return {"min_available_gb": round(self.min_avail / 1e9, 2), "max_temp_c": self.max_temp,
-                "throttle_flags": hex(self.thr)}
+                "throttle_flags": hex(self.thr), "swap_in_mb": round(sin * 4096 / 1e6, 1),
+                "swap_out_mb": round(sout * 4096 / 1e6, 1), "swapped": sin + sout > 256}  # > 1 MB: real swapping
 
 
 def bench(mid, path, engine, reps):
@@ -241,7 +264,7 @@ def serve(mid, path, engine, manifest, sampling):
     except Exception as ex:  # noqa: BLE001
         out["error"] = str(ex)[:400]
         log(f"{mid}: app request test FAILED: {out['error']}")
-        out["oom_killed"] = "Out of memory" in sh("sudo dmesg | tail -n 30")
+        out["oom_killed"] = "Out of memory" in sh("journalctl -k -n 50 --no-pager -q")
     finally:
         p.terminate()
         try:
@@ -284,9 +307,9 @@ def main():
     res["system"] = sysinfo()
     log(json.dumps(res["system"]))
     res["memory_bandwidth"] = membw()
-    swaps = [l.split()[0] for l in open("/proc/swaps").read().splitlines()[1:]]
-    sh("sudo swapoff -a")
-    log(f"swap off (was: {', '.join(swaps) or 'none'})")
+    preflight()
+    log(f"swap stays on ({', '.join(l.split()[0] for l in open('/proc/swaps').read().splitlines()[1:]) or 'none'}); "
+        "swapping is recorded per run")
     load = Load()
     try:
         for cond in a.conditions.split(","):
@@ -311,9 +334,6 @@ def main():
             load.stop()
     finally:
         load.stop()
-        for d in swaps:
-            sh(f"sudo swapon {d}")
-        log(f"swap restored: {sh('swapon --show=NAME --noheadings') or 'none'}")
     log(f"results in {rf}")
     print("done bench", flush=True)
 
