@@ -25,7 +25,7 @@ Output: data/v02/train/longdoc-<task>[-<teacher>].jsonl {id, task, split, tokens
 Prints "done longdoc".
 
 Usage: envs/train/bin/python scripts/v02/gen_longdoc_data.py --task docqa|logs|summary [--model gpt-oss-120b-medium]
-       [--n N] [--limit N]
+       [--n N] [--limit N] [--part LO:HI] [--reverse] [--tiiny openai/gpt-oss-120b]
 """
 import argparse
 import glob
@@ -301,8 +301,10 @@ How to write the answer (follow exactly):
 def summary(a, srv):
     """Whole documents only (one page or file of a source, 6K-120K tokens: what the teacher reads in one go); the 11
     bigger ones are skipped rather than cut."""
-    out_f = TRAIN / f"longdoc-summary-{a.model}.jsonl"
-    done = {r["id"] for r in map(json.loads, open(out_f))} if out_f.exists() else set()
+    out_f = TRAIN / f"longdoc-summary-{a.model}{'-tiiny' if a.tiiny else ''}.jsonl"
+    done = set()  # every machine's summary file here counts (pulled before a re-split), so nothing is written twice
+    for g in TRAIN.glob("longdoc-summary-*.jsonl"):
+        done |= {r["id"] for r in map(json.loads, open(g))}
     todo = []
     for pack in ("core", "code", "net", "radio", "security"):
         db = sqlite3.connect(PACKS / f"{pack}.db")
@@ -311,11 +313,16 @@ def summary(a, srv):
                 secs = [(t, x) for _, t, x in ps]
                 tokens = round(sum(ptok(t, x) for t, x in secs))
                 key = f"sum-{pack}-{h(url):012x}"
-                if not 6000 <= tokens <= 120000 or key in done:
+                if not 6000 <= tokens <= 120000:
                     continue
                 kind, ask = SUM_ASKS[h("ask" + key) % len(SUM_ASKS)]
                 todo.append((key, pack, src, kind, ask, secs, tokens))
-    todo = todo[: (a.n if a.n else None)][: a.limit or None]
+    todo = todo[: (a.n if a.n else None)]
+    lo, hi = map(float, a.part.split(":"))  # a share of the whole list, by position: two machines split it
+    todo = [t for t in todo[round(lo * len(todo)): round(hi * len(todo))] if t[0] not in done]
+    if a.reverse:  # from the end of the share: what is left stays one block next to the other machine's
+        todo.reverse()
+    todo = todo[: a.limit or None]
     print(f"{len(todo)} whole documents to summarize with {a.model} ({len(done)} done)", flush=True)
     lock = threading.Lock()
 
@@ -358,6 +365,9 @@ def main():
     ap.add_argument("--port", type=int, default=8196)
     ap.add_argument("--n", type=int, default=0, help="logs: how many (default 1200); summary: at most this many (default: every whole document)")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--part", default="0:1", help="summary: the share of the document list to write, as fractions LO:HI")
+    ap.add_argument("--reverse", action="store_true", help="summary: work from the end of the share")
+    ap.add_argument("--tiiny", default="", help="summary: model id on the Tiiny box (e.g. openai/gpt-oss-120b) instead of a local server")
     a = ap.parse_args()
     TRAIN.mkdir(parents=True, exist_ok=True)
     if a.task == "docqa":
@@ -366,7 +376,7 @@ def main():
         import llm_server  # noqa: PLC0415
         a.n = a.n or (1200 if a.task == "logs" else 0)  # summary: every whole document that fits
         key = a.model + ("-long" if a.task == "summary" else "")
-        with llm_server.Server(key, port=a.port, log=TRAIN / f"longdoc-{a.task}.server.log") as srv:
+        with (G.Tiiny(a.tiiny) if a.tiiny else llm_server.Server(key, port=a.port, log=TRAIN / f"longdoc-{a.task}.server.log")) as srv:
             (logs if a.task == "logs" else summary)(a, srv)
     print("done longdoc", flush=True)
 

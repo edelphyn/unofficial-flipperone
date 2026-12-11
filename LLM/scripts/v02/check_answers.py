@@ -153,6 +153,7 @@ def main():
     rs = answers(a.data)
     if a.data == "longdoc":  # the summaries; the document answers and logs were checked before (or have known facts)
         rs = [r for r in rs if r["task"] == "long_summary"]
+        rs = list({r["id"]: r for r in rs}.values())  # two machines may both have written one near their split
     lab = lab_outputs() if a.data == "cmd" else {}
     assert all(r["teacher"].split("-")[0] != a.model.split("-")[0] for r in rs), "checker must be another family"
     if a.shard:
