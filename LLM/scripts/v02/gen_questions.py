@@ -14,6 +14,10 @@ hash falls in share i. 20% of the passages (by hash) are held out for evaluation
 
 The script starts its own llama-server for the teacher and stops it at the end.
 
+Round 2 (--round 2, 2026-12-10): the next slice of every source (twice the quota, minus every passage any earlier
+questions-*.jsonl already used); output questions-r2-<i>of<n>.jsonl, read by the same downstream steps. --teacher NAME
+starts the teacher through llm_server.py instead (its per-machine paths and the laptop's GPU/RAM split).
+
 Usage (on the machine with the teacher):
   envs/train/bin/python scripts/v02/gen_questions.py --model PATH.gguf --server PATH/llama-server --shard 0 --shards 2
 """
@@ -65,8 +69,8 @@ def h(s):
     return int(hashlib.sha1(s.encode()).hexdigest()[:12], 16)
 
 
-def sample():
-    """[(pack, passage id, source, title, text, url)], the same on every machine."""
+def sample(rnd=1):
+    """[(pack, passage id, source, title, text, url)], the same on every machine (round r: the first r slices)."""
     out = []
     for pack, quota in QUOTA.items():
         db = sqlite3.connect(PACKS / f"{pack}.db")
@@ -77,7 +81,7 @@ def sample():
         w = {s: math.sqrt(len(v)) for s, v in by_src.items()}  # diversity: sources weighted by sqrt(size)
         tot = sum(w.values())
         for src, rows in sorted(by_src.items()):
-            n = min(len(rows), max(20, round(quota * w[src] / tot)))
+            n = min(len(rows), rnd * max(20, round(quota * w[src] / tot)))
             rows.sort(key=lambda r: h(f"{pack}:{r[1]}"))
             out += rows[:n]
     return out
@@ -133,8 +137,10 @@ def start_server(a):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True)
-    ap.add_argument("--server", required=True)
+    ap.add_argument("--model", default="")
+    ap.add_argument("--server", default="")
+    ap.add_argument("--teacher", default="", help="llm_server.py model name (instead of --model/--server)")
+    ap.add_argument("--round", type=int, default=1)
     ap.add_argument("--port", type=int, default=8190)
     ap.add_argument("--parallel", type=int, default=8)
     ap.add_argument("--shard", type=int, default=0)
@@ -142,19 +148,28 @@ def main():
     ap.add_argument("--limit", type=int, default=0, help="test: only this many passages")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
-    rows = [r for r in sample() if h(f"shard:{r[0]}:{r[1]}") % a.shards == a.shard]
-    out = OUT / f"questions-{a.shard}of{a.shards}.jsonl"
+    rows = [r for r in sample(a.round) if h(f"shard:{r[0]}:{r[1]}") % a.shards == a.shard]
+    out = OUT / ((f"questions-r{a.round}-" if a.round > 1 else "questions-") + f"{a.shard}of{a.shards}.jsonl")
     done = set()
-    if out.exists():
-        for line in out.read_text().splitlines():
-            r = json.loads(line)
-            done.add((r["pack"], r["passage_id"]))
+    for g in [out] + (sorted(OUT.glob("questions-*.jsonl")) if a.round > 1 else []):  # round 2+: skip any used passage
+        if g.exists():
+            for line in g.read_text().splitlines():
+                r = json.loads(line)
+                done.add((r["pack"], r["passage_id"]))
     todo = [r for r in rows if (r[0], r[1]) not in done][: a.limit or None]
     print(f"shard {a.shard}/{a.shards}: {len(rows)} passages, {len(done)} already done, {len(todo)} to go", flush=True)
     if not todo:
         print("done qgen", flush=True)
         return
-    srv, url = start_server(a)
+    if a.teacher:
+        sys.path.insert(0, str(ROOT / "scripts/v02"))
+        import llm_server  # noqa: PLC0415
+        tsrv = llm_server.Server(a.teacher, port=a.port, log=OUT / f"teacher-r{a.round}-{a.shard}.log")
+        tsrv.__enter__()
+        a.parallel = tsrv.cfg["slots"]
+        srv, url = tsrv.proc, tsrv.url
+    else:
+        srv, url = start_server(a)
     lock, stats = threading.Lock(), {"usable": 0, "unusable": 0, "ungrounded": 0, "error": 0}
     try:
         with open(out, "a") as f, ThreadPoolExecutor(a.parallel) as ex:

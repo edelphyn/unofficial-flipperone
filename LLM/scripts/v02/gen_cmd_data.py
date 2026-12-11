@@ -76,6 +76,19 @@ USER_ASKS = ["What does this mean?", "Can you explain this output?", "Is this OK
              "Anything I should worry about?"]
 
 
+# the lab's own names would leak into the answers ("lab-scanner", "passwd.lab"): renamed the same way in the
+# command and its output, longest first
+RENAME = [("lab-web.example", "web.example"), ("lab-web", "webserver"), ("lab-ssh", "sshbox"), ("lab-quiet", "nas"),
+          ("lab-scanner", "workstation"), ("lab-api", "api"), ("lab.hashes", "old.hashes"), ("passwd.lab", "passwd.bak"),
+          ("shadow.lab", "shadow.bak"), ("Lab web server", "Home web server"), ("inet lab", "inet filter")]
+
+
+def unlab(text):
+    for a, b in RENAME:
+        text = re.sub(rf"(?<![\w.-]){re.escape(a)}(?![\w-])", b, text)
+    return text
+
+
 def h(s):
     return int(hashlib.sha1(s.encode()).hexdigest()[:12], 16)
 
@@ -89,7 +102,7 @@ def program(cmd):
 
 
 def bash_blocks(text):
-    return re.findall(r"```(?:bash|sh|shell)?\n(.*?)```", text, re.S)
+    return re.findall(r"```(?:bash|sh|shell)\n(.*?)```", text, re.S)  # plain ``` blocks hold output, not code
 
 
 def checks(task, cmd, answer):
@@ -116,6 +129,8 @@ def main():
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     out = OUT_DIR / f"cmd-{a.model}.jsonl"
     lab = [r for r in map(json.loads, open(LAB)) if r.get("output", "").strip()]
+    for r in lab:
+        r["cmd"], r["output"] = unlab(r["cmd"]), unlab(r["output"])
     jobs = [(r, t) for r in lab for t in ("cmd_do", "cmd_explain")]
     done = {r["id"] for r in map(json.loads, open(out)) if "error" not in r} if out.exists() else set()
     todo = [(f"{t}-{h(r['cmd']):012x}", r, t) for r, t in jobs]

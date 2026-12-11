@@ -13,7 +13,10 @@ Kept when supported, correct, not invented, fits_mode and style >= 3.
 Output: data/v02/train/check-rag-<checker>[.s<i>of<n>].jsonl {id, checker, verdict..., keep}. Resumable.
 Prints "done check".
 
-Usage: envs/train/bin/python scripts/v02/check_answers.py [--model laguna-s-2.1] [--shard i/n] [--limit N]
+With --data cmd it checks the command examples instead (data/v02/train/cmd-<teacher>.jsonl, gen_cmd_data.py) against
+the real lab output the example was built on; output check-cmd-<checker>.jsonl, same fields and rule.
+
+Usage: envs/train/bin/python scripts/v02/check_answers.py [--model laguna-s-2.1] [--data rag|cmd] [--shard i/n] [--limit N]
 """
 import argparse
 import glob
@@ -61,13 +64,53 @@ Reply with JSON only:
   "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
 
 
+MODE.update({"cmd_do": "a user asks for a task: the reply gives the right command first, then how to read its output",
+             "cmd_explain": "a user pasted output: the reply explains what it shows, without inventing lines"})
+
+CMD_PROMPT = """You check answers for an assistant's training set. The assistant runs on a handheld Debian 13 Linux \
+computer and helps with Linux and security commands on the user's own machines and network.
+
+=== The command and its REAL output (the ground truth; the user may not have seen it yet) ===
+$ {cmd}
+{output}
+=== end ===
+
+=== The user's message ===
+{user}
+=== end ===
+
+=== The answer to check ({mode}) ===
+{answer}
+=== end of answer ===
+
+First, list EVERY command, option/flag, file path, package name, address, port and number in the answer. For each \
+one, find where it comes from: quote the exact text from the real output or the command above, or write "general" if \
+it is not there. A general-knowledge item is ok only if you are sure it exists and is right on Debian 13. Anything \
+the answer says the output shows must really be in the output.
+
+Reply with JSON only:
+{{"items": [{{"text": "...", "source": "'quoted text'" or "general", "ok": true/false}}, ...],
+  "supported": true/false (everything the answer says about the output is really in it),
+  "correct": true/false (the command does what the user asked, and nothing in the answer is wrong),
+  "fits_mode": true/false ({mode}),
+  "style": 1-5 (5 = steps and facts in short imperative sentences, active voice, one instruction per sentence; \
+1 = rambling or vague),
+  "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
+
+
+def lab_outputs():
+    import gen_cmd_data as C  # noqa: PLC0415 (only for --data cmd)
+    return {r["id"]: (C.unlab(r["cmd"]), C.unlab(r["output"])[:3500])
+            for r in map(json.loads, open(C.LAB)) if r.get("output", "").strip()}
+
+
 def is_true(v):
     return v is True or str(v).strip().lower() == "true"
 
 
-def answers():
+def answers(data="rag"):
     out = []
-    for f in sorted(glob.glob(str(TRAIN / "rag-*.jsonl"))):
+    for f in sorted(glob.glob(str(TRAIN / f"{data}-*.jsonl"))):
         if f.endswith(".server.log"):
             continue
         out += [r for r in map(json.loads, open(f)) if r.get("ok")]
@@ -79,18 +122,20 @@ def main():
     ap.add_argument("--model", default="laguna-s-2.1")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--port", type=int, default=8197)
+    ap.add_argument("--data", default="rag", choices=["rag", "cmd"])
     ap.add_argument("--shard", default="")
     ap.add_argument("--reverse", action="store_true", help="work from the end (a second machine on the same shard)")
     a = ap.parse_args()
-    rs = answers()
+    rs = answers(a.data)
+    lab = lab_outputs() if a.data == "cmd" else {}
     assert all(r["teacher"].split("-")[0] != a.model.split("-")[0] for r in rs), "checker must be another family"
     if a.shard:
         si, sn = map(int, a.shard.split("/"))
-        rs = [r for r in rs if int(r["id"][1:], 16) % sn == si]  # by id: stable while the answer file grows
+        rs = [r for r in rs if int(r["id"].rsplit("-", 1)[-1] if a.data == "cmd" else r["id"][1:], 16) % sn == si]  # by id: stable while the answer file grows
     sfx = (f".s{a.shard.replace('/', 'of')}" if a.shard else "") + ("r" if a.reverse else "")
-    out = TRAIN / f"check-rag-{a.model}{sfx}.jsonl"
+    out = TRAIN / f"check-{a.data}-{a.model}{sfx}.jsonl"
     done = set()  # every file of this checker counts (an answer checked in another shard or run is not redone)
-    for g in TRAIN.glob(f"check-rag-{a.model}*.jsonl"):
+    for g in TRAIN.glob(f"check-{a.data}-{a.model}*.jsonl"):
         done |= {r["id"] for r in map(json.loads, open(g)) if "error" not in r}
     todo = [r for r in rs if r["id"] not in done]
     if a.reverse:
@@ -102,14 +147,18 @@ def main():
 
     def one(r):
         user = r["messages"][1]["content"]
-        reply, _ = srv.chat([{"role": "user", "content": PROMPT.format(user=user, mode=MODE[r["task"]],
-                                                                       answer=r["messages"][2]["content"])}],
-                            max_tokens=6000, temperature=0.0)
+        if a.data == "cmd":
+            cmd, output = lab[r["lab_id"]]
+            prompt = CMD_PROMPT.format(cmd=cmd, output=output, user=user, mode=MODE[r["task"]],
+                                       answer=r["messages"][2]["content"])
+        else:
+            prompt = PROMPT.format(user=user, mode=MODE[r["task"]], answer=r["messages"][2]["content"])
+        reply, _ = srv.chat([{"role": "user", "content": prompt}], max_tokens=6000, temperature=0.0)
         j = llm_server.first_json(reply)
         return r, (j if isinstance(j, dict) else {"error": "no JSON in reply"})
 
     kept = n = 0
-    with llm_server.Server(a.model, port=a.port, log=TRAIN / f"check-rag-{a.model}.server.log") as srv, \
+    with llm_server.Server(a.model, port=a.port, log=TRAIN / f"check-{a.data}-{a.model}.server.log") as srv, \
             open(out, "a") as f, ThreadPoolExecutor(srv.cfg["slots"]) as ex:
         futs = [ex.submit(one, r) for r in todo]
         for fu in tqdm(as_completed(futs), total=len(futs), desc="check", unit="ans", dynamic_ncols=True):
