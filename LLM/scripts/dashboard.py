@@ -898,7 +898,7 @@ def releases_card():
     return card("Releases",
                 f'<p><b>v0.1:</b> {st["released"]} / {st["total"]} models released. '
                 f'<b>v0.2:</b> {st.get("v02_total", 0)} models planned, {st.get("v02_released", 0)} released '
-                f'(one long-context Indian per tier: Nano = LFM3 1.7B, Micro = Gemma 4 E4B, Mini = Gemma 4 26B A4B, '
+                f'(one long-context Indian per tier: Nano = LFM3 1.7B, Micro = Gemma 4 E2B, Mini = Gemma 4 26B A4B, '
                 f'Ultra = Mistral Small 4; Mini Arctic = gpt-oss-20b). Trained smallest first.</p>'
                 f'<table><tr><th>memory</th><th>v0.2 models</th></tr>{lines}</table>')
 

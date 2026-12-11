@@ -59,9 +59,9 @@ V02_MODELS = [
     ("delphyn-nano-antarctic", "Nano", "Antarctic", "Dory 1.0 4B", []),
     ("delphyn-nano-indian", "Nano", "Indian", "LFM3 1.7B", []),
     ("delphyn-micro-pacific", "Micro", "Pacific", "Granite 4.2 8B", []),
-    ("delphyn-micro-atlantic", "Micro", "Atlantic", "Gemma 4 E2B", []),
+    ("delphyn-micro-arctic", "Micro", "Arctic", "Gemma 4 E4B", []),
     ("delphyn-micro-antarctic", "Micro", "Antarctic", "Dory 1.0 4B", []),
-    ("delphyn-micro-indian", "Micro", "Indian", "Gemma 4 E4B", []),
+    ("delphyn-micro-indian", "Micro", "Indian", "Gemma 4 E2B", []),
     ("delphyn-mini-pacific", "Mini", "Pacific", "Gemma 4 E2B", []),
     ("delphyn-mini-atlantic", "Mini", "Atlantic", "Gemma 4 E4B", []),
     ("delphyn-mini-arctic", "Mini", "Arctic", "gpt-oss-20b", []),
@@ -72,10 +72,11 @@ V02_MODELS = [
     ("delphyn-ultra-indian", "Ultra", "Indian", "Mistral Small 4", []),
 ]
 # long-context option per tier: the context it ships with (measured; None = being measured)
-V02_CONTEXT = {"delphyn-nano-indian": "64K+", "delphyn-micro-indian": None, "delphyn-mini-indian": "128K",
+V02_CONTEXT = {"delphyn-nano-indian": "128K", "delphyn-micro-indian": "128K", "delphyn-mini-indian": "128K",
                "delphyn-ultra-indian": "up to 1M (trained); set by its memory test"}
 # v0.1 repos renamed when v0.2 moved their name (the v0.1 rows link here)
 V01_REPO = {"delphyn-nano-atlantic": "delphyn-nano-atlantic-deprecated",
+            "delphyn-micro-atlantic": "delphyn-micro-atlantic-deprecated",
             "delphyn-mini-arctic": "delphyn-mini-arctic-deprecated"}
 V02_ORDER = {"Nano": 0, "Micro": 1, "Mini": 2, "Ultra": 3}
 V02_MODELS.sort(key=lambda m: V02_ORDER[m[1]])  # stable: keeps the variant order inside a tier
@@ -104,7 +105,7 @@ EVALS = {"LFM2.5 1.2B": ("lfm25", "eval-lfm"), "LFM3 1.7B": ("lfm3", "eval-lfm")
 PARAMS = {"LFM2.5 1.2B": ("1.2B", "1.2B", "dense"), "LFM3 1.7B": ("1.7B", "1.7B", "dense"),
           "Gemma 4 E2B": ("2.3B", "5.1B", "effective"),
           "Gemma 4 E4B": ("4.5B", "8B", "effective"),
-          "Dory 1.0 4B": ("4B", "4B", "dense"), "Granite 4.2 8B": ("8B", "8B", "dense"),
+          "Dory 1.0 4B": ("4B", "4B", "looped: 40 of its layers run twice per token"), "Granite 4.2 8B": ("8B", "8B", "dense"),
           "Gemma 4 26B A4B": ("3.8B", "25.2B", "MoE"), "Inkling 2 Mini": ("5.4B", "26.4B", "looped, 3 passes"),
           "gpt-oss-20b": ("3.6B", "21B", "MoE"), "gpt-oss-120b": ("5.1B", "117B", "MoE"),
           "Laguna S 2.1": ("8B", "118B", "MoE"), "Mistral Small 4": ("6.5B", "119B", "MoE")}

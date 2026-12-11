@@ -388,27 +388,27 @@
   "2026-12-05: 8 GB models named Delphyn Micro (user): Pacific = Granite 4.1 3B (NPU default), Atlantic = Gemma 4 E2B (CPU default), Arctic = Gemma 4 E4B, Antarctic = Dory 1.0 4B (escalation). Granite/Dory repos renamed in place; Gemma ones are new separate repos",
   "2026-12-05: 16 GB models named Delphyn Mini (user): Pacific = Gemma 4 E2B, Atlantic = Gemma 4 E4B (NPU defaults), Arctic = Gemma 4 26B A4B, Antarctic = Inkling 2 Mini (CPU escalation); repos renamed in place. Licenses checked: Apache-2.0 has no naming clause; Inkling's Model AUP (no naming clause, covers modified versions, operator responsible for users' compliance) linked on the card",
   "2026-12-05: Delphyn Micro Pacific switched to Granite 4.2 8B (user), was Granite 4.1 3B; same Granite architecture, converted to Llama form for the NPU",
-  "2026-12-10: one long-context Indian per tier within the 16 (max 5 per tier), with long-document training (whole documents, never shortened when the context holds them): Nano = LFM3 1.7B, Micro = Gemma 4 E4B, Mini = Gemma 4 26B A4B, Ultra = Mistral Small 4; gpt-oss-20b becomes Mini Arctic; v0.1 repos whose name moved renamed -deprecated (user)"
+  "2026-12-10: one long-context Indian per tier within the 16 (max 5 per tier), with long-document training (whole documents, never shortened when the context holds them): Nano = LFM3 1.7B, Micro = Gemma 4 E2B (E4B and Dory don't fit 128K in 8 GB), Mini = Gemma 4 26B A4B, Ultra = Mistral Small 4; gpt-oss-20b becomes Mini Arctic; v0.1 repos whose name moved renamed -deprecated (user)"
  ],
  "v0_2_lineup": {
   "Nano (4 GB)": {
    "Pacific": "LFM2.5 1.2B",
    "Arctic": "Gemma 4 E2B",
    "Antarctic": "Dory 1.0 4B",
-   "Indian": "LFM3 1.7B (long context)"
+   "Indian": "LFM3 1.7B (long context, 128K with a q4_0 cache)"
   },
   "Micro (8 GB)": {
    "Pacific": "Granite 4.2 8B",
-   "Atlantic": "Gemma 4 E2B",
+   "Arctic": "Gemma 4 E4B",
    "Antarctic": "Dory 1.0 4B",
-   "Indian": "Gemma 4 E4B (long context)"
+   "Indian": "Gemma 4 E2B Q4_K_M (long context, 128K)"
   },
   "Mini (16 GB)": {
    "Pacific": "Gemma 4 E2B",
    "Atlantic": "Gemma 4 E4B",
    "Arctic": "gpt-oss-20b",
    "Antarctic": "Inkling 2 Mini",
-   "Indian": "Gemma 4 26B A4B (long context)"
+   "Indian": "Gemma 4 26B A4B (long context, 128K with a q4_0 cache)"
   },
   "Ultra (80 GB)": {
    "Atlantic": "Laguna S 2.1",
@@ -417,7 +417,7 @@
   },
   "deprecated_v0_1_repos": [
    "delphyn-nano-atlantic-deprecated",
-   "delphyn-micro-arctic-deprecated",
+   "delphyn-micro-atlantic-deprecated",
    "delphyn-mini-arctic-deprecated"
   ]
  }

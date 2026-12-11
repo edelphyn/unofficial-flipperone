@@ -108,8 +108,8 @@ documents) and ships with the longest context that fits the device. Picks, measu
 
 | Tier | Indian | Context | Measured peak |
 |---|---|---|---|
-| 4 GB | LFM3 1.7B (was Nano Atlantic in v0.1) | 64K (q8 cache); 128K+ with a 4-bit cache being tested | 1.76 GB |
-| 8 GB | Gemma 4 E4B (was Micro Arctic in v0.1) | being measured with the file mapped, as on the device | - |
+| 4 GB | LFM3 1.7B (was Nano Atlantic in v0.1) | 128K (4-bit cache); 256K needs 2.24 GB | 1.78 GB |
+| 8 GB | Gemma 4 E2B, Q4_K_M (was Micro Atlantic in v0.1) | 128K, its trained maximum (q8 cache) | 4.13 GB |
 | 16 GB | Gemma 4 26B A4B (was Mini Arctic in v0.1) | 128K (4-bit cache) | 12.67 GB |
 | 80 GB | Mistral Small 4 (unchanged) | trained to 1M; compressed (MLA) cache | - |
 
@@ -120,7 +120,9 @@ another model's output) to the tier's Indian model, which extracts the informati
 
 gpt-oss-20b, added the same day as a 16 GB option, is **Delphyn Mini Arctic** in v0.2 (32K fits, 12.78 GB;
 64K does not). It is the same family as the main teacher, so no gpt-oss model checks or judges it. v0.1 repos
-whose name moved were renamed `-deprecated` on Hugging Face (nano-atlantic, micro-arctic, mini-arctic).
+whose name moved were renamed `-deprecated` on Hugging Face (nano-atlantic, micro-atlantic, mini-arctic).
+Not picked for 8 GB: Gemma 4 E4B reads its whole 5 GB file even when mapped (7.9 GB at 32K, over the budget;
+it stays Micro Arctic as in v0.1), and Dory 1.0 4B uses 4.8 GB already at 64K (its looped layers keep more cache).
 
 **Order (user, 2026-12-10): smallest to largest.** The 4 GB tier trains first, then the 8 GB tier, then the
 16 GB tier, then the Ultras (80 GB). The training jobs go into the cluster queue in that order, and a tier's jobs
