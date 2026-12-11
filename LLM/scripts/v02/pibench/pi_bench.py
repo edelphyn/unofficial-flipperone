@@ -1,0 +1,322 @@
+#!/usr/bin/env python3
+"""Runs ON the Raspberry Pi 4: Delphyn Nano (4 GB tier) benchmarks under Flipper One-like conditions.
+
+Three conditions per model:
+  idle     nothing else running beyond the Pi's own desktop session.
+  flipper  the 4 GB Flipper One's load, as budgeted for the tier (the main numbers):
+           - live packet capture and dissection (tshark on wlan0) of the normal traffic, the "router + tshark" case;
+           - a memory ballast so that only the 4 GB tier's model budget (2.1 GB) + 0.25 GB kernel slack is
+             available when the model starts (OS + services + RAG hold the rest on the Flipper).
+  traffic  separate test (llama-bench only): flipper + a steady ~16 Mbit/s download through the Wi-Fi, which
+           costs the Pi 4 real CPU time (network stack, Wi-Fi interrupts, tshark dissecting every packet).
+           Kept apart so the network does not muddy the main numbers; it shows what heavy traffic costs.
+Swap is switched off during the runs (restored at the end): a model either fits in RAM or fails.
+
+Per model and condition:
+  1. llama-bench, 4 threads, pp512 / tg128, mmap (as the app runs it): the standard comparable numbers.
+  2. The app's real request, served exactly as app/delphyn.py starts llama-server (8K context, one slot, CPU,
+     mmap; Dory: 2 loops + NVIDIA's flags): system prompt + all 25 tools + a question, then a follow-up that
+     reuses the cached prefix. Records prompt/generation speed, time to first token, peak RSS, lowest free RAM,
+     temperature and throttling.
+Results: ~/pibench/results/pi4.json (rewritten after every run). Ends with "done bench".
+"""
+import argparse
+import json
+import os
+import signal
+import subprocess
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+H = Path.home()
+W = H / "pibench"
+OUT = W / "results"
+MAIN = W / "llama.cpp/build/bin"
+DORY = W / "llama.cpp-dory/build/bin"
+BUDGET_GB = 2.1     # 4 GB tier model-process budget
+SLACK_GB = 0.25
+MODELS = {  # id: file, engine, label
+    "nano-pacific": ("Delphyn-Nano-Pacific-v0.1-Q4_K_M.gguf", "main", "Nano Pacific (LFM2.5-1.2B, Q4_K_M)"),
+    "nano-atlantic": ("Delphyn-Nano-Atlantic-v0.1-Q4_K_M.gguf", "main", "Nano Atlantic (LFM3-1.7B, Q4_K_M)"),
+    "nano-arctic": ("Delphyn-Nano-Arctic-v0.1-Q4_K_M.gguf", "main", "Nano Arctic (Gemma 4 E2B, Q4_K_M)"),
+    "nano-antarctic": ("Delphyn-Nano-Antarctic-v0.1-Q3_K_M.gguf", "dory", "Nano Antarctic (Dory 1.0 4B, Q3_K_M, 2 loops)"),
+}
+MICRO = {  # 8 GB models that run on the 4 GB Pi: speed only (the 8 GB Flipper has more RAM than this Pi)
+    "micro-antarctic": ("Delphyn-Micro-Antarctic-v0.1-Q4_K_M.gguf", "dory", "Micro Antarctic (Dory 1.0 4B, Q4_K_M, 2 loops)"),
+    "micro-arctic": ("Delphyn-Micro-Arctic-v0.1-Q4_0.gguf", "main", "Micro Arctic (Gemma 4 E4B, Q4_0)"),
+}
+QUESTIONS = ["Which processes are listening on network ports right now, and is anything unusual?",
+             "In two sentences: what is the difference between WPA2 and WPA3?"]
+DORY_FLAGS = ["--override-kv", "dory.num_loops=int:2,dory.recurrent_kv_cache_mode=str:per_loop",
+              "--flash-attn", "off", "--no-context-shift"]
+
+
+def log(*a):
+    print("[bench]", *a, flush=True)
+
+
+def sh(cmd):
+    return subprocess.run(cmd, shell=True, capture_output=True, text=True).stdout.strip()
+
+
+def meminfo(key="MemAvailable"):
+    for l in open("/proc/meminfo"):
+        if l.startswith(key + ":"):
+            return int(l.split()[1]) * 1024
+    return 0
+
+
+def temp():
+    return float(sh("vcgencmd measure_temp").split("=")[1].rstrip("'C"))
+
+
+def throttled():
+    return int(sh("vcgencmd get_throttled").split("=")[1], 16)
+
+
+def sysinfo():
+    return {"board": Path("/proc/device-tree/model").read_text().strip("\0 \n"),
+            "arm_mhz": int(sh("vcgencmd measure_clock arm").split("=")[1]) // 1_000_000,
+            "arm_freq_config": sh("vcgencmd get_config arm_freq").split("=")[-1],
+            "governor": sh("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"),
+            "kernel": sh("uname -r"), "mem_total_gb": round(meminfo("MemTotal") / 1e9, 2),
+            "os": sh(". /etc/os-release; echo $PRETTY_NAME"),
+            "llama_cpp": sh(f"{MAIN}/llama-server --version 2>&1 | grep -m1 version"),
+            "llama_cpp_dory": sh(f"{DORY}/llama-server --version 2>&1 | grep -m1 version")}
+
+
+def membw():
+    """sysbench memory bandwidth, 4 threads, 1 MiB blocks (read and write), MiB/s -> GB/s."""
+    out = {}
+    for op in ("read", "write"):
+        r = sh(f"sysbench memory --threads=4 --memory-block-size=1M --memory-total-size=32G --memory-oper={op} run")
+        for l in r.splitlines():
+            if "MiB/sec" in l:
+                out[op + "_gbs"] = round(float(l.split("(")[1].split()[0]) * 1048576 / 1e9, 2)
+        log(f"memory bandwidth {op}: {out.get(op + '_gbs')} GB/s")
+    return out
+
+
+class Load:
+    """The flipper condition: tshark + memory ballast; with traffic=True also a steady download."""
+
+    def __init__(self):
+        self.procs = []
+
+    def start(self, traffic=False):
+        self.procs.append(subprocess.Popen(["sudo", "tshark", "-i", "wlan0", "-n", "-q", "-z", "io,stat,30"],
+                                           stdout=open(OUT / "tshark.log", "w"), stderr=subprocess.STDOUT,
+                                           start_new_session=True))
+        url = ("https://huggingface.co/espressocheese/delphyn-mini-antarctic/resolve/main/"
+               "Delphyn-Mini-Antarctic-v0.1-IQ3_XXS.gguf")  # 11.7 GB: never finishes at 2 MB/s within a run
+        if traffic:
+            self.procs.append(subprocess.Popen(["bash", "-c", f"while true; do curl -sL --limit-rate 2M -o /dev/null '{url}'; sleep 1; done"],
+                                               start_new_session=True))
+        time.sleep(20)  # let tshark (and the stream) settle before sizing the ballast
+        want = meminfo() - (BUDGET_GB + SLACK_GB) * 1e9
+        if want > 64e6:
+            code = (f"import time,sys\nb=bytearray({int(want)})\n"
+                    "for i in range(0,len(b),4096): b[i]=1\nprint('ballast ready',flush=True)\ntime.sleep(10**9)")
+            p = subprocess.Popen(["python3", "-c", code], stdout=subprocess.PIPE, text=True, start_new_session=True)
+            p.stdout.readline()
+            self.procs.append(p)
+        self.ballast_gb = round(max(want, 0) / 1e9, 2)
+        log(f"flipper load on: tshark on wlan0{', ~16 Mbit/s download' if traffic else ''}, ballast {self.ballast_gb} GB -> "
+            f"{meminfo() / 1e9:.2f} GB available")
+        return {"traffic_mbit": 16 if traffic else 0, "ballast_gb": self.ballast_gb, "available_gb_at_start": round(meminfo() / 1e9, 2)}
+
+    def stop(self):
+        for p in self.procs:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        sh("sudo pkill -x tshark; sudo pkill -x dumpcap")
+        self.procs = []
+
+
+class Sampler(threading.Thread):
+    """Lowest free RAM, highest temperature and any throttling while a run goes on."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.min_avail, self.max_temp, self.thr, self.go = 1e18, 0.0, 0, True
+
+    def run(self):
+        while self.go:
+            self.min_avail = min(self.min_avail, meminfo())
+            self.max_temp = max(self.max_temp, temp())
+            self.thr |= throttled() & 0xF  # current flags (under-voltage, freq capped, throttled, soft temp limit)
+            time.sleep(0.5)
+
+    def result(self):
+        self.go = False
+        return {"min_available_gb": round(self.min_avail / 1e9, 2), "max_temp_c": self.max_temp,
+                "throttle_flags": hex(self.thr)}
+
+
+def bench(mid, path, engine, reps):
+    binp = (DORY if engine == "dory" else MAIN) / "llama-bench"
+    cmd = [str(binp), "-m", str(path), "-t", "4", "-p", "512", "-n", "128", "-r", str(reps), "-o", "json"]
+    log(f"{mid}: llama-bench pp512/tg128 x{reps}")
+    s = Sampler(); s.start()
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
+    env = s.result()
+    if p.returncode != 0:
+        log(f"{mid}: llama-bench FAILED (exit code {p.returncode}): {p.stderr[-400:]}")
+        return {"error": p.stderr[-400:], **env}
+    out = {**env}
+    for r in json.loads(p.stdout):
+        key = "pp512_tps" if r["n_prompt"] else "tg128_tps"
+        out[key] = round(r["avg_ts"], 2)
+        out[key.replace("tps", "sd")] = round(r["stddev_ts"], 2)
+    log(f"{mid}: pp512 {out.get('pp512_tps')} t/s, tg128 {out.get('tg128_tps')} t/s, "
+        f"{env['max_temp_c']} C max, throttle {env['throttle_flags']}")
+    return out
+
+
+def post(port, body, timeout=3600):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", json.dumps(body).encode(),
+                                 {"Content-Type": "application/json"})
+    t0 = time.time()
+    r = json.load(urllib.request.urlopen(req, timeout=timeout))
+    return r, time.time() - t0
+
+
+def hwm(pid):
+    for l in open(f"/proc/{pid}/status"):
+        if l.startswith("VmHWM:"):
+            return int(l.split()[1]) * 1024
+    return 0
+
+
+def serve(mid, path, engine, manifest, sampling):
+    """The app's own request path (app/delphyn.py Engine.start + chat)."""
+    port = 8181
+    cmd = [str((DORY if engine == "dory" else MAIN) / "llama-server"), "-m", str(path), "--jinja", "-c", "8192",
+           "--port", str(port), "--host", "127.0.0.1", "-np", "1", "--no-webui", "-ngl", "0", "-t", "4"]
+    if engine == "dory":
+        cmd += DORY_FLAGS
+    log(f"{mid}: app request test (llama-server, 8K context, mmap)")
+    s = Sampler(); s.start()
+    t0 = time.time()
+    p = subprocess.Popen(cmd, stdout=open(OUT / f"server-{mid}.log", "w"), stderr=subprocess.STDOUT)
+    out = {}
+    try:
+        while True:
+            if p.poll() is not None:
+                raise RuntimeError(f"server exited (code {p.returncode}) while loading: did not fit or failed")
+            try:
+                if json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5)).get("status") == "ok":
+                    break
+            except Exception:  # noqa: BLE001
+                pass
+            if time.time() - t0 > 900:
+                raise RuntimeError("server not ready after 15 min")
+            time.sleep(1)
+        out["load_s"] = round(time.time() - t0, 1)
+        convo = [{"role": "system", "content": manifest["system_prompt"]}]
+        for i, q in enumerate(QUESTIONS):
+            convo.append({"role": "user", "content": q})
+            body = {"messages": convo, "tools": manifest["tools"], "max_tokens": 256, "stream": False, **sampling}
+            if engine == "dory":
+                body["chat_template_kwargs"] = {"enable_thinking": False}
+            r, wall = post(port, body)
+            tm = r.get("timings", {})
+            k = "first" if i == 0 else "followup"
+            out[k] = {"prompt_tokens": tm.get("prompt_n"), "cached_tokens": tm.get("cache_n"),
+                      "prompt_tps": round(tm.get("prompt_per_second") or 0, 2),
+                      "gen_tokens": tm.get("predicted_n"), "gen_tps": round(tm.get("predicted_per_second") or 0, 2),
+                      "ttft_s": round((tm.get("prompt_ms") or 0) / 1000, 1), "wall_s": round(wall, 1)}
+            log(f"{mid}: {k} request: {out[k]['prompt_tokens']} new prompt tokens "
+                f"({out[k]['cached_tokens']} cached) at {out[k]['prompt_tps']} t/s -> first token after "
+                f"{out[k]['ttft_s']} s; {out[k]['gen_tokens']} tokens at {out[k]['gen_tps']} t/s")
+            msg = r["choices"][0]["message"]
+            log(f"{mid}: answer: {(msg.get('content') or json.dumps(msg.get('tool_calls')))[:300]!r}")
+            convo.append({"role": "assistant", "content": msg.get("content") or ""})
+        out["peak_rss_gb"] = round(hwm(p.pid) / 1e9, 2)
+        out["fits_budget"] = out["peak_rss_gb"] <= BUDGET_GB
+    except Exception as ex:  # noqa: BLE001
+        out["error"] = str(ex)[:400]
+        log(f"{mid}: app request test FAILED: {out['error']}")
+        out["oom_killed"] = "Out of memory" in sh("sudo dmesg | tail -n 30")
+    finally:
+        p.terminate()
+        try:
+            p.wait(30)
+        except subprocess.TimeoutExpired:
+            p.kill()
+    out.update(s.result())
+    log(f"{mid}: peak RSS {out.get('peak_rss_gb')} GB (budget {BUDGET_GB}), lowest free RAM "
+        f"{out['min_available_gb']} GB, {out['max_temp_c']} C max, throttle {out['throttle_flags']}")
+    return out
+
+
+def cool(limit=55, maxwait=600):
+    t0 = time.time()
+    while temp() > limit and time.time() - t0 < maxwait:
+        time.sleep(10)
+    log(f"temperature {temp()} C, starting")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--models", default=",".join(MODELS))
+    ap.add_argument("--conditions", default="idle,flipper,traffic")
+    ap.add_argument("--reps", type=int, default=3)
+    ap.add_argument("--tier", choices=["nano", "micro"], default="nano",
+                    help="micro: the 8 GB models that run here, idle only, no ballast (stored as condition micro-idle)")
+    a = ap.parse_args()
+    table = MODELS if a.tier == "nano" else MICRO
+    if a.tier == "micro":
+        global BUDGET_GB
+        BUDGET_GB = 5.3  # the 8 GB tier's model budget (fits_budget is informational here: the Pi has 3.8 GB)
+        a.conditions = "idle"
+        if a.models == ",".join(MODELS):
+            a.models = ",".join(MICRO)
+    OUT.mkdir(parents=True, exist_ok=True)
+    rf = OUT / "pi4.json"
+    res = json.loads(rf.read_text()) if rf.exists() else {}
+    manifest = json.loads((W / "manifest.json").read_text())
+    samp = {m["id"]: m.get("sampling", {}) for m in manifest["models"]}
+    res["system"] = sysinfo()
+    log(json.dumps(res["system"]))
+    res["memory_bandwidth"] = membw()
+    swaps = [l.split()[0] for l in open("/proc/swaps").read().splitlines()[1:]]
+    sh("sudo swapoff -a")
+    log(f"swap off (was: {', '.join(swaps) or 'none'})")
+    load = Load()
+    try:
+        for cond in a.conditions.split(","):
+            cinfo = load.start(traffic=cond == "traffic") if cond in ("flipper", "traffic") else {}
+            key = cond if a.tier == "nano" else f"micro-{cond}"
+            res.setdefault("runs", {}).setdefault(key, {"condition": cinfo})["condition"] = cinfo
+            for mid in a.models.split(","):
+                f, engine, label = table[mid]
+                path = H / "models" / a.tier / f
+                if not path.exists():
+                    log(f"{mid}: {path} missing, skipped")
+                    continue
+                cool()
+                r = {"label": label, "file": f, "size_gb": round(path.stat().st_size / 1e9, 2),
+                     "bench": bench(mid, path, engine, a.reps)}
+                if cond != "traffic":  # the traffic test only measures the speed cost of the network
+                    cool()
+                    r["app"] = serve(mid, path, engine, manifest, samp.get(mid, {}))
+                res["runs"][key][mid] = r
+                res["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+                rf.write_text(json.dumps(res, indent=1))
+            load.stop()
+    finally:
+        load.stop()
+        for d in swaps:
+            sh(f"sudo swapon {d}")
+        log(f"swap restored: {sh('swapon --show=NAME --noheadings') or 'none'}")
+    log(f"results in {rf}")
+    print("done bench", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,44 @@
+#!/bin/bash
+# Runs ON the Raspberry Pi 4 (Flipper One stand-in): build tools, tshark for the load profile, and the two
+# llama.cpp builds the Delphyn app uses (release b13016; NVIDIA's Dory branch for Nano Antarctic).
+# Idempotent: finished steps are skipped. Ends with "done setup".
+set -euo pipefail
+B=b13016                                         # app/manifest.json engine.llama_cpp_build
+DORY_REPO=https://github.com/brianchmielNV/llama.cpp
+DORY_SHA=ea9494b800d6cf0ddc09f2b6370c8e87f81113ee  # app/manifest.json engine.dory.source.sha
+W=~/pibench
+mkdir -p $W
+echo "[setup] $(tr -d '\0' </proc/device-tree/model), $(nproc) cores, kernel $(uname -r)"
+
+echo "[setup] apt packages"
+sudo DEBIAN_FRONTEND=noninteractive apt-get update
+echo "wireshark-common wireshark-common/install-setuid boolean false" | sudo debconf-set-selections
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    build-essential cmake git ca-certificates curl tshark sysbench python3
+
+build() {  # $1 = source dir
+    cmake -S "$1" -B "$1/build" -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=ON -DLLAMA_CURL=OFF \
+          -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TOOLS=ON
+    cmake --build "$1/build" -j 4 --target llama-bench llama-server 2>&1 | grep -v -E '^\[ *[0-9]+%\] (Building|Linking)' || true
+    test -x "$1/build/bin/llama-bench" && test -x "$1/build/bin/llama-server"
+}
+
+if [ ! -x $W/llama.cpp/build/bin/llama-server ]; then
+    echo "[setup] llama.cpp $B: clone + build (about 30 min on a Pi 4)"
+    rm -rf $W/llama.cpp
+    git clone -q --depth 1 --branch $B https://github.com/ggml-org/llama.cpp $W/llama.cpp
+    build $W/llama.cpp
+fi
+echo "[setup] llama.cpp: $($W/llama.cpp/build/bin/llama-server --version 2>&1 | grep -m1 version)"
+
+if [ ! -x $W/llama.cpp-dory/build/bin/llama-server ]; then
+    echo "[setup] Dory llama.cpp @ ${DORY_SHA:0:8}: clone + build"
+    rm -rf $W/llama.cpp-dory
+    git init -q $W/llama.cpp-dory
+    git -C $W/llama.cpp-dory fetch -q --depth 1 $DORY_REPO $DORY_SHA
+    git -C $W/llama.cpp-dory checkout -q FETCH_HEAD
+    build $W/llama.cpp-dory
+fi
+echo "[setup] Dory llama.cpp: $($W/llama.cpp-dory/build/bin/llama-server --version 2>&1 | grep -m1 version)"
+df -h / | tail -1
+echo "done setup"
