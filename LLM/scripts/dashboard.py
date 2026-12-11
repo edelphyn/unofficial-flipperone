@@ -898,7 +898,8 @@ def releases_card():
     return card("Releases",
                 f'<p><b>v0.1:</b> {st["released"]} / {st["total"]} models released. '
                 f'<b>v0.2:</b> {st.get("v02_total", 0)} models planned, {st.get("v02_released", 0)} released '
-                f'(new: Mini Indian = gpt-oss-20b). Trained smallest first.</p>'
+                f'(one long-context Indian per tier: Nano = LFM3 1.7B, Micro = Gemma 4 E4B, Mini = Gemma 4 26B A4B, '
+                f'Ultra = Mistral Small 4; Mini Arctic = gpt-oss-20b). Trained smallest first.</p>'
                 f'<table><tr><th>memory</th><th>v0.2 models</th></tr>{lines}</table>')
 
 
@@ -1019,7 +1020,7 @@ def render(s):
     # Teacher
     t = s["teacher"]
     if err(t):
-        parts.append(card("Teacher (Inkling Q8)", err(t)))
+        pass  # v0.1 panel: hidden while its service is not running
     else:
         tps = f'{t["gen_tps_per_slot"]:.1f}' if t["gen_tps_per_slot"] else "—"
         parts.append(card("Teacher (Inkling Q8)", f'''<div class="big">{t["busy"]}/{t["slots"]} slots busy</div>
@@ -1052,7 +1053,7 @@ def render(s):
     # Quant
     qd = s["quant"]
     if err(qd):
-        parts.append(card("Quantization search", err(qd)))
+        pass  # v0.1 panel: hidden while its service is not running
     else:
         rows = "".join(f'<tr><td>{e(k)}</td><td>{e(v.get("size_gb"))}</td><td>{"✅" if v.get("fits") else "❌"}</td>'
                        f'<td>{e(v.get("kld_mean"))}</td><td>{e(v.get("kld_p99"))}</td><td>{e(v.get("top1_same"))}</td></tr>'

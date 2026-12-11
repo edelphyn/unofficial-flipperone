@@ -49,12 +49,34 @@ MODELS = [
     ("delphyn-ultra-pacific", "Ultra", "Pacific", "gpt-oss-120b", ["release-ultra-pacific"]),
     ("delphyn-ultra-indian", "Ultra", "Indian", "Mistral Small 4", ["release-ultra-indian"]),
 ]
-# Delphyn v0.2 (user, 2026-12-10): 16 models, the v0.1 line-up plus Delphyn Mini Indian (gpt-oss-20b), trained
-# smallest tier first (4 GB, 8 GB, 16 GB, then Ultra). Base models are confirmed before training; the jobs that
-# train and release each one are added here when they are queued (until then each model shows "Planned").
-V02_MODELS = [(repo, tier, variant, base, []) for repo, tier, variant, base, _ in MODELS if tier != "Ultra"] + [
-    ("delphyn-mini-indian", "Mini", "Indian", "gpt-oss-20b", []),
-] + [(repo, tier, variant, base, []) for repo, tier, variant, base, _ in MODELS if tier == "Ultra"]
+# Delphyn v0.2 (user, 2026-12-10): 16 models, at most 5 per tier, trained smallest tier first (4 GB, 8 GB, 16 GB,
+# then Ultra). Every tier has one long-context option named Indian (extra long-document training, the longest
+# context that fits the device, measured in data/v02/mem). Names that moved from v0.1 left their v0.1 repo renamed
+# "-deprecated" (V01_REPO). The jobs that train and release each model are added here when they are queued.
+V02_MODELS = [
+    ("delphyn-nano-pacific", "Nano", "Pacific", "LFM2.5 1.2B", []),
+    ("delphyn-nano-arctic", "Nano", "Arctic", "Gemma 4 E2B", []),
+    ("delphyn-nano-antarctic", "Nano", "Antarctic", "Dory 1.0 4B", []),
+    ("delphyn-nano-indian", "Nano", "Indian", "LFM3 1.7B", []),
+    ("delphyn-micro-pacific", "Micro", "Pacific", "Granite 4.2 8B", []),
+    ("delphyn-micro-atlantic", "Micro", "Atlantic", "Gemma 4 E2B", []),
+    ("delphyn-micro-antarctic", "Micro", "Antarctic", "Dory 1.0 4B", []),
+    ("delphyn-micro-indian", "Micro", "Indian", "Gemma 4 E4B", []),
+    ("delphyn-mini-pacific", "Mini", "Pacific", "Gemma 4 E2B", []),
+    ("delphyn-mini-atlantic", "Mini", "Atlantic", "Gemma 4 E4B", []),
+    ("delphyn-mini-arctic", "Mini", "Arctic", "gpt-oss-20b", []),
+    ("delphyn-mini-antarctic", "Mini", "Antarctic", "Inkling 2 Mini", []),
+    ("delphyn-mini-indian", "Mini", "Indian", "Gemma 4 26B A4B", []),
+    ("delphyn-ultra-atlantic", "Ultra", "Atlantic", "Laguna S 2.1", []),
+    ("delphyn-ultra-pacific", "Ultra", "Pacific", "gpt-oss-120b", []),
+    ("delphyn-ultra-indian", "Ultra", "Indian", "Mistral Small 4", []),
+]
+# long-context option per tier: the context it ships with (measured; None = being measured)
+V02_CONTEXT = {"delphyn-nano-indian": "64K+", "delphyn-micro-indian": None, "delphyn-mini-indian": "128K",
+               "delphyn-ultra-indian": "up to 1M (trained); set by its memory test"}
+# v0.1 repos renamed when v0.2 moved their name (the v0.1 rows link here)
+V01_REPO = {"delphyn-nano-atlantic": "delphyn-nano-atlantic-deprecated",
+            "delphyn-mini-arctic": "delphyn-mini-arctic-deprecated"}
 V02_ORDER = {"Nano": 0, "Micro": 1, "Mini": 2, "Ultra": 3}
 V02_MODELS.sort(key=lambda m: V02_ORDER[m[1]])  # stable: keeps the variant order inside a tier
 
@@ -65,6 +87,7 @@ def v02_models(tasks, now):
         st = next((c for c in (stage_of(j, tasks.get(j), now) for j in jobs) if c), None)
         stage = st[0] if st else ("Released" if jobs else "Planned")
         rows.append({"model": f"Delphyn {tier} {variant}", "memory": MEMORY[tier], "base": base, "stage": stage,
+                     "params": params_of(base), "long_context": variant == "Indian",
                      "link": HF + repo})
     return rows
 
@@ -76,6 +99,22 @@ EVALS = {"LFM2.5 1.2B": ("lfm25", "eval-lfm"), "LFM3 1.7B": ("lfm3", "eval-lfm")
          # the Ultras are scored inside their release jobs, after training
          "Laguna S 2.1": ("ultra", "release-ultra"), "gpt-oss-120b": ("ultra_pacific", "release-ultra-pacific"),
          "Mistral Small 4": ("ultra_indian", "release-ultra-indian")}
+# active / total parameters per token, from the official model cards (MoE: experts used per token; Inkling 2 Mini is
+# a looped model, 3 passes; Gemma 4 E2B/E4B: "effective" parameters, the rest are per-layer embedding lookups)
+PARAMS = {"LFM2.5 1.2B": ("1.2B", "1.2B", "dense"), "LFM3 1.7B": ("1.7B", "1.7B", "dense"),
+          "Gemma 4 E2B": ("2.3B", "5.1B", "effective"),
+          "Gemma 4 E4B": ("4.5B", "8B", "effective"),
+          "Dory 1.0 4B": ("4B", "4B", "dense"), "Granite 4.2 8B": ("8B", "8B", "dense"),
+          "Gemma 4 26B A4B": ("3.8B", "25.2B", "MoE"), "Inkling 2 Mini": ("5.4B", "26.4B", "looped, 3 passes"),
+          "gpt-oss-20b": ("3.6B", "21B", "MoE"), "gpt-oss-120b": ("5.1B", "117B", "MoE"),
+          "Laguna S 2.1": ("8B", "118B", "MoE"), "Mistral Small 4": ("6.5B", "119B", "MoE")}
+
+
+def params_of(base):
+    a, t, kind = PARAMS.get(base, ("", "", ""))
+    return "" if not a else (f"{a} ({kind})" if a == t else f"{a} of {t} ({kind})")
+
+
 MEMORY = {"Nano": "4 GB", "Micro": "8 GB", "Mini": "16 GB", "Ultra": "80 GB"}
 PHYSICAL = 5  # machines and accelerators: Z13, Spark, Framework, Mac Studio (its VM and macOS count once), Tiiny
 
@@ -108,11 +147,11 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
              ("Real command output from an isolated lab network (Linux and security tools)", ["v02-lab-commands"]),
              ("Generate and check the training data (teacher writes, another family checks)",
-              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2"]),
+              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2", "v02-qcheck2-z13a"]),
              ("16 GB tier: memory test of gpt-oss-20b and Inkling 2 Mini with the RAG",
               ["v02-dl-gptoss20b", "v02-mem-16gb"]),
-             ("Long-context memory test of the Indian picks (4 GB, 8 GB, 16 GB)", ["v02-mem-indian"]),
-             ("Long-document data for the Indian models (whole documents and long logs, 8K-100K tokens)",
+             ("Long-context memory test of the Indian picks (4 GB, 8 GB, 16 GB)", ["v02-mem-indian", "v02-mem-indian2", "v02-mem-indian3"]),
+             ("Long-document data for the Indian models (whole documents and long logs, up to 256K tokens)",
               ["v02-longdoc-logs-spark", "v02-longdoc-summary-spark", "v02-check-longdoc-z13"])]
 
 
@@ -238,9 +277,10 @@ def build(tasks=None):
         stage, prog, _ = st if st else ("Released", 1.0, None)
         left = max(ends) if ends else None  # the whole model: until its last job is done
         rows.append({"model": f"Delphyn {tier}" + (f" {variant}" if variant else ""), "memory": MEMORY[tier],
-                     "base": base, "stage": stage, "eval": eval_of(base, tasks, repo),
+                     "base": base, "params": params_of(base), "stage": stage, "eval": eval_of(base, tasks, repo),
                      "progress": None if prog is None else round(prog, 3), "time_left": about(left),
-                     "link": HF + repo, "release": release})
+                     "link": HF + V01_REPO.get(repo, repo), "release": release,
+                     "deprecated": repo in V01_REPO})
     done = sum(r["stage"] == "Released" for r in rows)
     status = {"release": "v0.1", "releases": sorted({r["release"] for r in rows}), "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
               "released": done, "total": len(rows), "machines": PHYSICAL, "machines_busy": len(busy),
@@ -277,14 +317,14 @@ th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut
 <h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.2 · models</h2>
 <div class=sum><div><b>{v02total}</b><span class=mut>models planned</span></div>
 <div><b>{v02released} / {v02total}</b><span class=mut>released</span></div></div>
-<div class=mut style="margin:-10px 0 8px">Trained smallest first: 4 GB, then 8 GB, then 16 GB, then Ultra. Training starts when the data is ready; the base models are confirmed just before.</div>
-<table id=tbl3><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th></tr>
+<div class=mut style="margin:-10px 0 8px">Trained smallest first: 4 GB, then 8 GB, then 16 GB, then Ultra. Each tier has one long-context option, named Indian: it gets extra training on whole documents and long logs, and ships with the longest context that fits the device's memory. Training starts when the data is ready; the base models are confirmed just before.</div>
+<table id=tbl3><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th></tr>
 {v02models}</table>
 <h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
 <div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div></div>
-<table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
+<table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
 {rows}</table>
-<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Release: the Delphyn release a model belongs to (v0.1 now; v0.2 models appear as they start). Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
+<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Release: the Delphyn release a model belongs to (v0.1 now; v0.2 models appear as they start). Active parameters: the parameters used for each token (mixture-of-experts models use a few experts per token; Inkling 2 Mini loops its layers three times; Gemma 4 E2B and E4B count their per-layer embedding tables apart). Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
 </main><script>
 (function(){{
 var LIVE="https://live.m3t0s1m-hpc.com/status.json";
@@ -314,8 +354,8 @@ function draw(d){{
  while(tb.rows.length>1)tb.deleteRow(1);
  d.models.forEach(function(r){{
   var rel=r.stage==="Released",tr=document.createElement("tr"),a=document.createElement("a"),c0=td();
-  a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);tr.appendChild(c0);tr.appendChild(td(r.release||"v0.1","mut"));
-  tr.appendChild(td(r.memory,"hide"));tr.appendChild(td(r.base,"hide"));tr.appendChild(td(r.stage,rel?"rel":""));
+  a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);if(r.deprecated){{var sp=document.createElement("span");sp.className="mut";sp.textContent=" (deprecated)";c0.appendChild(sp);}}tr.appendChild(c0);tr.appendChild(td(r.release||"v0.1","mut"));
+  tr.appendChild(td(r.memory,"hide"));tr.appendChild(td(r.base,"hide"));tr.appendChild(td(r.params||"","hide mut"));tr.appendChild(td(r.stage,rel?"rel":""));
   var pc=td();
   if(r.progress!=null){{var tr2=document.createElement("div"),f=document.createElement("div");tr2.className="track"+(rel?" done":"");
    f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";tr2.appendChild(f);pc.appendChild(tr2);}}
@@ -357,8 +397,8 @@ def render(s):
         rel = r["stage"] == "Released"
         bar = "" if r["progress"] is None else (
             f'<div class="track{" done" if rel else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
-        rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a></td><td class=mut>{e(r.get("release", "v0.1"))}</td><td class=hide>{e(r["memory"])}</td>'
-                 f'<td class=hide>{e(r["base"])}</td><td{" class=rel" if rel else ""}>{e(r["stage"])}</td>'
+        rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(deprecated)</span>" if r.get("deprecated") else ""}</td><td class=mut>{e(r.get("release", "v0.1"))}</td><td class=hide>{e(r["memory"])}</td>'
+                 f'<td class=hide>{e(r["base"])}</td><td class="hide mut">{e(r.get("params", ""))}</td><td{" class=rel" if rel else ""}>{e(r["stage"])}</td>'
                  f'<td>{bar}</td><td class=mut>{e(r["time_left"] or ("—" if not rel else ""))}</td><td class="mut ev">{e(r["eval"])}</td></tr>\n')
     v02rows = ""
     for r in s.get("v02", []):
@@ -367,8 +407,8 @@ def render(s):
             f'<div class="track{" done" if dn else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
         v02rows += (f'<tr><td>{e(r["step"])}</td><td{" class=rel" if dn else ""}>{e(r["stage"])}</td><td>{bar}</td>'
                     f'<td class=mut>{e(r["time_left"] or ("" if dn else "—"))}</td></tr>\n')
-    v02models = "".join(f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(new)</span>" if r["model"] == "Delphyn Mini Indian" else ""}</td>'
-                        f'<td class=hide>{e(r["memory"])}</td><td class=hide>{e(r["base"])}</td>'
+    v02models = "".join(f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(long context)</span>" if r.get("long_context") else ""}</td>'
+                        f'<td class=hide>{e(r["memory"])}</td><td class=hide>{e(r["base"])}</td><td class="hide mut">{e(r.get("params", ""))}</td>'
                         f'<td{" class=rel" if r["stage"] == "Released" else ""}>{e(r["stage"])}</td></tr>\n'
                         for r in s.get("v02_models", []))
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],

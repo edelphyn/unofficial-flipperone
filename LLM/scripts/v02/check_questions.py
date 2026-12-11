@@ -81,9 +81,9 @@ def main():
     if a.shard:
         si, sn = map(int, a.shard.split("/"))
         qs = qs[si::sn]
-    done = set()
-    if out.exists():
-        done = {(r["pack"], str(r["passage_id"]), r["question"]) for r in map(json.loads, open(out)) if "error" not in r}
+    done = set()  # every file of this checker counts (round 2 reruns skip what any shard or round checked)
+    for g in GEN.glob(f"qcheck-{a.model}*.jsonl"):
+        done |= {(r["pack"], str(r["passage_id"]), r["question"]) for r in map(json.loads, open(g)) if "error" not in r}
     todo = [q for q in qs if (q["pack"], str(q["passage_id"]), q["question"]) not in done]
     if a.limit:
         todo = todo[: a.limit]

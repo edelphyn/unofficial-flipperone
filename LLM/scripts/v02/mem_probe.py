@@ -43,9 +43,22 @@ def hwm_kb(pid):
     return 0
 
 
-def run(gguf, ctx, kv, port):
-    cmd = [str(SERVER), "-m", gguf, "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx), "-np", "1",
-           "-ngl", "0", "--load-mode", "none", "-t", "8", "--jinja", "--no-webui", "-fa", "on", "-ctk", kv, "-ctv", kv]
+SERVER_ARG = [""]  # --server: another llama-server build (Dory needs NVIDIA's llama.cpp branch)
+
+
+def rss(pid):
+    out = {}
+    for l in open(f"/proc/{pid}/status"):
+        if l.startswith(("RssAnon:", "RssFile:")):
+            out[l.split(":")[0]] = round(int(l.split()[1]) * 1024 / 1e9, 2)
+    return out
+
+
+def run(gguf, ctx, kv, port, mmap=False):
+    """mmap: the file is mapped as on the device (llama.cpp's default): only the pages a request touches are resident,
+    which matters for Gemma 4 E2B/E4B's large per-layer embedding tables. The peak then counts the touched pages."""
+    cmd = [str(SERVER_ARG[0] or SERVER), "-m", gguf, "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx), "-np", "1",
+           "-ngl", "0", "--load-mode", "mmap" if mmap else "none", "-t", "8", "--jinja", "--no-webui", "-fa", "on", "-ctk", kv, "-ctv", kv]
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     err = []
     threading.Thread(target=lambda: err.extend(p.stderr), daemon=True).start()
@@ -70,7 +83,7 @@ def run(gguf, ctx, kv, port):
         except urllib.error.HTTPError as ex:
             return {"ctx": ctx, "kv": kv, "error": f"HTTP {ex.code}: {ex.read()[:300]!r}"}
         tm = j.get("timings", {})
-        return {"ctx": ctx, "kv": kv, "peak_gb": round(hwm_kb(p.pid) * 1024 / 1e9, 2),
+        return {"ctx": ctx, "kv": kv, "mmap": mmap, "peak_gb": round(hwm_kb(p.pid) * 1024 / 1e9, 2), **rss(p.pid),
                 "prompt_tokens": j.get("usage", {}).get("prompt_tokens"),
                 "gen_tok_s_this_cpu": round(tm.get("predicted_per_second") or 0, 1),
                 "fits_budget": hwm_kb(p.pid) * 1024 / 1e9 <= BUDGET_GB}
@@ -87,17 +100,20 @@ def main():
     ap.add_argument("--gguf", required=True)
     ap.add_argument("--name", required=True)
     ap.add_argument("--ctx", default="16384,32768,65536")
+    ap.add_argument("--server", default="")
+    ap.add_argument("--mmap", action="store_true", help="map the model file as the device does (default: load it all)")
     ap.add_argument("--budget", type=float, default=13.0, help="GB for the model process: 13 (16 GB), 5.3 (8 GB), 2.1 (4 GB)")
     ap.add_argument("--kv", default="q8_0,f16")
     ap.add_argument("--port", type=int, default=8193)
     a = ap.parse_args()
     global BUDGET_GB
     BUDGET_GB = a.budget
+    SERVER_ARG[0] = a.server
     OUT.mkdir(parents=True, exist_ok=True)
     res = []
     for kv in a.kv.split(","):
         for c in map(int, a.ctx.split(",")):
-            r = run(a.gguf, c, kv, a.port)
+            r = run(a.gguf, c, kv, a.port, a.mmap)
             print(json.dumps(r), flush=True)
             res.append(r)
     (OUT / f"{a.name}.json").write_text(json.dumps({"model": a.name, "gguf": Path(a.gguf).name, "budget_gb": BUDGET_GB,

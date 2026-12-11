@@ -2,7 +2,7 @@
 
 Status: in progress (2026-12-10): sources, packs (with fine-tuned EmbeddingGemma vectors), the checked teacher
 questions and the lab command outputs are done; the teacher comparison is on its last model; the first training
-data (grounded RAG answers) is written and being checked. 16 models planned (Delphyn Mini Indian added).
+data (grounded RAG answers) is written and being checked. 16 models planned, one long-context Indian per tier.
 Nothing has been trained yet.
 
 Companion documents in this folder:
@@ -99,10 +99,28 @@ All 16 v0.2 models (the 13 Delphyn models and the three Ultras) train their **fu
 the long v0.1 runs: no time box on any model. `train_sft.py` and `train_ultra.py` still accept `--max-hours`,
 but no v0.2 job passes it, and the Ultras' 2-hour cap from v0.1 is gone.
 
-**New 16 GB option (user, 2026-12-10): Delphyn Mini Indian = gpt-oss-20b** (OpenAI, Apache-2.0, MXFP4), beside
-Mini Arctic and Mini Antarctic. The 16 GB Flipper One leaves ~13 GB for the model process (OS + services
-~0.5-1 GB, RAG ~0.7 GB, headroom ~1 GB); its context size is set from a CPU memory measurement
-(`scripts/v02/mem_probe.py`). It is the same family as the main teacher, so no gpt-oss model checks or judges it.
+**Long-context Indian models (user, 2026-12-10).** Every tier has one long-context option named Indian, within
+the 16 models and at most 5 per tier. It gets extra long-document training (`scripts/v02/gen_longdoc_data.py`:
+whole documents up to 256K tokens with the answer anywhere, long logs with known facts, summaries of whole
+documents) and ships with the longest context that fits the device. Picks, measured with
+`scripts/v02/mem_probe.py` (CPU, a full search result in the prompt; budgets for the model process: 4 GB device
+~2.1 GB, 8 GB ~5.3 GB, 16 GB ~13 GB):
+
+| Tier | Indian | Context | Measured peak |
+|---|---|---|---|
+| 4 GB | LFM3 1.7B (was Nano Atlantic in v0.1) | 64K (q8 cache); 128K+ with a 4-bit cache being tested | 1.76 GB |
+| 8 GB | Gemma 4 E4B (was Micro Arctic in v0.1) | being measured with the file mapped, as on the device | - |
+| 16 GB | Gemma 4 26B A4B (was Mini Arctic in v0.1) | 128K (4-bit cache) | 12.67 GB |
+| 80 GB | Mistral Small 4 (unchanged) | trained to 1M; compressed (MLA) cache | - |
+
+**Only the Indian models get the long-document training (user, 2026-12-11).** The other models keep the
+standard data. Later, when tool calling comes back, escalation splits in two (user's plan): "think" goes to the
+smarter models, and a new "long parse" route sends long inputs (a long log or command output, a stack trace,
+another model's output) to the tier's Indian model, which extracts the information for them.
+
+gpt-oss-20b, added the same day as a 16 GB option, is **Delphyn Mini Arctic** in v0.2 (32K fits, 12.78 GB;
+64K does not). It is the same family as the main teacher, so no gpt-oss model checks or judges it. v0.1 repos
+whose name moved were renamed `-deprecated` on Hugging Face (nano-atlantic, micro-arctic, mini-arctic).
 
 **Order (user, 2026-12-10): smallest to largest.** The 4 GB tier trains first, then the 8 GB tier, then the
 16 GB tier, then the Ultras (80 GB). The training jobs go into the cluster queue in that order, and a tier's jobs
