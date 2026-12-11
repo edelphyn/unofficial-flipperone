@@ -267,6 +267,26 @@ def post(port, body, timeout=3600):
     return r, time.time() - t0
 
 
+class RssSplit(threading.Thread):
+    """Peak working memory (RssAnon: KV cache, buffers; must stay resident) and peak mapped model file (RssFile:
+    the kernel can drop these pages under pressure and re-read them from storage) of one process, every 0.5 s."""
+    def __init__(self, pid):
+        super().__init__(daemon=True)
+        self.pid, self.anon, self.file, self.stop = pid, 0, 0, False
+
+    def run(self):
+        while not self.stop:
+            try:
+                for l in open(f"/proc/{self.pid}/status"):
+                    if l.startswith("RssAnon:"):
+                        self.anon = max(self.anon, int(l.split()[1]) * 1024)
+                    elif l.startswith("RssFile:"):
+                        self.file = max(self.file, int(l.split()[1]) * 1024)
+            except OSError:
+                return
+            time.sleep(0.5)
+
+
 def hwm(pid):
     for l in open(f"/proc/{pid}/status"):
         if l.startswith("VmHWM:"):
@@ -285,6 +305,7 @@ def serve(mid, path, engine, manifest, sampling):
     s = Sampler(); s.start()
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=open(OUT / f"server-{mid}.log", "w"), stderr=subprocess.STDOUT)
+    split = RssSplit(p.pid); split.start()
     out = {}
     try:
         while True:
@@ -319,6 +340,9 @@ def serve(mid, path, engine, manifest, sampling):
             log(f"{mid}: answer: {(msg.get('content') or json.dumps(msg.get('tool_calls')))[:300]!r}")
             convo.append({"role": "assistant", "content": msg.get("content") or ""})
         out["peak_rss_gb"] = round(hwm(p.pid) / 1e9, 2)
+        split.stop = True
+        out["peak_anon_gb"], out["peak_file_gb"] = round(split.anon / 1e9, 2), round(split.file / 1e9, 2)
+        out["page_kb"] = os.sysconf("SC_PAGE_SIZE") // 1024
         out["fits_budget"] = out["peak_rss_gb"] <= BUDGET_GB
     except Exception as ex:  # noqa: BLE001
         out["error"] = str(ex)[:400]

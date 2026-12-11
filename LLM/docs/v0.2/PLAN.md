@@ -124,6 +124,20 @@ whose name moved were renamed `-deprecated` on Hugging Face (nano-atlantic, micr
 Not picked for 8 GB: Gemma 4 E4B reads its whole 5 GB file even when mapped (7.9 GB at 32K, over the budget;
 it stays Micro Arctic as in v0.1), and Dory 1.0 4B uses 4.8 GB already at 64K (its looped layers keep more cache).
 
+**Dory leaves the 4 GB tier (user, 2026-12-11).** Device benchmarks (Pi 4 under a Flipper One load, Pi 5,
+Pocket Reform; public page) showed Nano Antarctic (Dory 1.0 4B) over the 2.1 GB budget and far too slow: 1.0
+tokens/s on the Pi 4 and an estimated ~69 minutes to the first app answer on a Flipper One. v0.2 has no Nano
+Antarctic (15 models); Dory stays as Micro Antarctic. The v0.1 release keeps its name.
+
+**App changes from the benchmarks (v0.2).** The first app request (system prompt plus all 25 tool definitions,
+~3,000 tokens) takes an estimated 3-6 minutes on a 4 GB Flipper One; follow-ups reuse the cache and start in seconds.
+1. Saved prompt state: process the fixed prompt and tools once per model (install or first start), save
+   llama-server's slot state (`--slot-save-path`, `/slots/0?action=save`) and restore it at each chat start.
+2. Keep the server warm between messages (`cache_prompt`), so follow-ups only read the new text.
+3. 4 GB tier: send only the tools the request can need, to shorten the first prompt.
+4. Load models memory-mapped (no `--mlock`/`--no-mmap`), so Gemma 4's per-layer embeddings stay on storage.
+5. Run llama.cpp with 4 threads pinned to the Cortex-A72 cores.
+
 **Order (user, 2026-12-10): smallest to largest.** The 4 GB tier trains first, then the 8 GB tier, then the
 16 GB tier, then the Ultras (80 GB). The training jobs go into the cluster queue in that order, and a tier's jobs
 may only start once every job of the smaller tiers has started. That way a free machine never sits idle, and

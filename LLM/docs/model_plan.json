@@ -394,7 +394,6 @@
   "Nano (4 GB)": {
    "Pacific": "LFM2.5 1.2B",
    "Arctic": "Gemma 4 E2B",
-   "Antarctic": "Dory 1.0 4B",
    "Indian": "LFM3 1.7B (long context, 128K with a q4_0 cache)"
   },
   "Micro (8 GB)": {
@@ -419,6 +418,17 @@
    "delphyn-nano-atlantic-deprecated",
    "delphyn-micro-atlantic-deprecated",
    "delphyn-mini-arctic-deprecated"
-  ]
- }
+  ],
+  "removed": {
+   "Nano Antarctic (Dory 1.0 4B)": "removed from the 4 GB tier in v0.2 (user 2026-12-11): over the 2.1 GB budget and far too slow on Flipper One-class hardware (Pi 4 under load: 1.5 prompt t/s, 1.0 tokens/s, first app answer timed out; estimate ~69 min). Dory stays as Micro Antarctic (8 GB). The v0.1 release keeps its name."
+  }
+ },
+ "v0_2_app_changes": [
+  "Saved prompt state: process the fixed system prompt and tool definitions once per model (at install or first start), save llama-server's slot state to disk (--slot-save-path, /slots?action=save) and restore it at every chat start. The first answer on a 4 GB device drops from ~3-6 min (estimate) to about the follow-up time.",
+  "Keep the server and its cache warm between messages (cache_prompt), so follow-ups only read the new text.",
+  "4 GB tier: send a shorter tool list (only the tools the request can need) to cut the ~3,000-token first prompt.",
+  "Load models memory-mapped (no --mlock, no --no-mmap): Gemma 4's per-layer embedding tables stay on storage and are read as needed.",
+  "Run llama.cpp on the 4 Cortex-A72 cores with 4 threads (pin with taskset), not on the A53s.",
+  "Lineup: no Nano Antarctic in v0.2; the app's 4 GB model list is Nano Pacific, Nano Arctic, Nano Indian."
+ ]
 }

@@ -56,7 +56,6 @@ MODELS = [
 V02_MODELS = [
     ("delphyn-nano-pacific", "Nano", "Pacific", "LFM2.5 1.2B", []),
     ("delphyn-nano-arctic", "Nano", "Arctic", "Gemma 4 E2B", []),
-    ("delphyn-nano-antarctic", "Nano", "Antarctic", "Dory 1.0 4B", []),
     ("delphyn-nano-indian", "Nano", "Indian", "LFM3 1.7B", []),
     ("delphyn-micro-pacific", "Micro", "Pacific", "Granite 4.2 8B", []),
     ("delphyn-micro-arctic", "Micro", "Arctic", "Gemma 4 E4B", []),
@@ -304,7 +303,7 @@ def bench_summary():
         others = [x for x in report.boards() if x["board"] != "pi4"]
         if b is None and not others:
             return None
-        return {**(b or {}), "boards": others}
+        return {**(b or {}), "boards": others, "estimates": report.estimates()}
     except Exception:  # noqa: BLE001  (the page must render without it)
         return None
 
@@ -328,31 +327,56 @@ def _fit(r, budget):
             + (" (swapped)" if r.get("swapped") else ""))
 
 
+def _norm(x):
+    return re.sub(r"[^a-z0-9]", "", x.lower())
+
+
+def v02_name(model, detail, tier):
+    """The benchmarks ran the v0.1 files: show each under its v0.2 name, "A (formerly B)" when the name moved.
+    Matched on the base model, in the same tier first."""
+    base = _norm(detail.split(",")[0])
+    hits = [m for m in V02_MODELS if _norm(m[3]) == base]
+    hit = next((m for m in hits if m[1] == tier), hits[0] if hits else None)
+    if not hit:
+        return model
+    new = f"Delphyn {hit[1]} {hit[2]}"
+    note = "" if hit[1] == tier else f"; moved to the {MEMORY[hit[1]]} tier in v0.2"
+    return new if new == model and not note else f"{new} (formerly {model.removeprefix('Delphyn ')}{note})"
+
+
+def v02_names(b, tier):
+    """A copy of the benchmark summary with every model row under its v0.2 name."""
+    def rows(rs, t):
+        return [dict(r, model=v02_name(r["model"], r.get("detail", ""), t)) for r in rs]
+    out = dict(b, rows=rows(b.get("rows", []), "Nano"), micro_rows=rows(b.get("micro_rows", []), "Micro"))
+    out["boards"] = [dict(bd, tiers=[dict(t, rows=rows(t["rows"], t["tier"].capitalize())) for t in bd["tiers"]])
+                     for bd in b.get("boards") or []]
+    est = dict(b.get("estimates") or {})
+    est["tiers"] = {t: rows(rs, t.capitalize()) for t, rs in (est.get("tiers") or {}).items()}
+    out["estimates"] = est
+    return out
+
+
 def render_tier_bench(b, tier):
     """One tier's device benchmarks: the Pi 4 (with its Flipper One estimate) and every other board with results."""
     if not b:
         return ""
+    b = v02_names(b, tier)
     e = html.escape
     n = lambda x: "—" if x is None else f"{x:g}"  # noqa: E731
 
     def tr(r, budget, traffic):
-        rk_tg = "—" if not r.get("rk_tg") else f'{r["rk_tg"][0]:g}–{r["rk_tg"][1]:g}'
         return (f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(_fit(r, budget))}</td>'
                 f'<td>{n(r["pi_pp"])}</td><td>{n(r["pi_tg"])}</td><td class=hide>{n(r["pi_ttft"])}{" s" if r.get("pi_ttft") is not None else ""}</td>'
-                f'<td><b>{n(r["rk_pp"])}</b></td><td><b>{e(rk_tg)}</b></td><td class=hide><b>{n(r["rk_ttft"])}{" s" if r.get("rk_ttft") is not None else ""}</b></td>'
                 + (f'<td class="hide mut">{n(r.get("pi_pp_traffic"))} / {n(r.get("pi_tg_traffic"))}</td>' if traffic else "")
                 + '</tr>\n')
-    head = ('<tr><th>Model</th><th>{ram}</th><th>Pi 4 prompt t/s</th><th>Pi 4 tokens/s</th><th class=hide>Pi 4 first answer</th>'
-            '<th>Flipper One prompt t/s (est.)</th><th>Flipper One tokens/s (est.)</th><th class=hide>Flipper One first answer (est.)</th>{extra}</tr>')
+    head = ('<tr><th>Model</th><th>{ram}</th><th>Prompt t/s</th><th>Tokens/s</th><th class=hide>First answer</th>{extra}</tr>')
     out = ""
     if tier == "Nano" and b.get("rows"):
-        out += (f'<h4>{e(b.get("board") or "Raspberry Pi 4")} ({b["arm_mhz"]} MHz, 4 GB): same CPU cores as the Flipper One</h4>'
-                '<div class=mut style="margin-bottom:6px">The Pi 4 has the Flipper One\'s Cortex-A72 cores, so its numbers give a '
-                f'Flipper One (RK3576) <b>estimate</b>: prompt speed × {b["pp_factor"]:g} (2.2 GHz instead of {b["arm_mhz"]} MHz), '
-                f'tokens/s × {b["tg_factor"][0]:g}–{b["tg_factor"][1]:g} (writing is limited by memory speed: both have a 32-bit '
-                'memory bus, the Pi 4 with LPDDR4-3200, the Flipper One with LPDDR5 of an unpublished speed grade). Estimates, '
-                'not measurements. The last column is a separate test with heavy Wi-Fi traffic, which costs the Pi 4 CPU time.</div>'
-                f'<table>{head.format(ram="Peak RAM (budget 2.1 GB)", extra="<th class=hide>Pi 4 with 16 Mbit/s Wi-Fi traffic (prompt / tokens per s)</th>")}'
+        out += (f'<h4>Raspberry Pi 4 (4 GB, {b["arm_mhz"]} MHz Cortex-A72): the Flipper One\'s CPU cores, slower clock and memory</h4>'
+                '<div class=mut style="margin-bottom:6px">Measured under the 4 GB tier\'s Flipper One load. The last column is '
+                'a separate test with heavy Wi-Fi traffic, which costs the Pi 4 CPU time.</div>'
+                f'<table>{head.format(ram="Peak RAM (budget 2.1 GB)", extra="<th class=hide>With 16 Mbit/s Wi-Fi traffic (prompt / tokens per s)</th>")}'
                 + "".join(tr(r, True, True) for r in b["rows"]) + '</table>')
     if tier == "Micro" and b.get("micro_rows"):
         out += ('<h4>Raspberry Pi 4 (4 GB) · speed only</h4><div class=mut style="margin-bottom:6px">8 GB models that also run '
@@ -362,13 +386,56 @@ def render_tier_bench(b, tier):
     out += render_boards(b.get("boards") or [], tier)
     if not out:
         return ""
+    out = render_estimate(b.get("estimates") or {}, tier) + out
     return (f'<h3>Device benchmarks</h3><div class=mut style="margin-bottom:8px">{e(BENCH_NOTE)} '
             f'Measured {e(b.get("updated") or "")}.</div>' + out)
 
 
+def render_estimate(est, tier):
+    """The Flipper One (RK3576) estimate for one tier, combining every board tested (scripts/pibench/report.py)."""
+    rows = (est.get("tiers") or {}).get(tier.lower())
+    if not rows:
+        return ""
+    e = html.escape
+    rng = lambda v: "—" if not v else (f"{v[0]:g}" if v[0] == v[1] else f"{v[0]:g}–{v[1]:g}")  # noqa: E731
+
+    def mem(r):
+        if r["peak_gb"] is not None:
+            return f'{r["peak_gb"]:g} GB' + ("" if r["fits"] else " (over)")
+        if r.get("peak_upper_gb") is not None:
+            return f'under {r["peak_upper_gb"]:g} GB'
+        return "—"
+
+    def secs(v):
+        if not v:
+            return "—"
+        f = lambda x: f"{x / 60:.0f} min" if x >= 120 else f"{x:.0f} s"  # noqa: E731
+        a, b = f(v[0]), f(v[1])
+        if a == b:
+            return a
+        return f"{a.split()[0]}–{b}" if a.split()[1] == b.split()[1] else f"{a}–{b}"
+    trs = "".join(f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(mem(r))}</td>'
+                  f'<td><b>{e(rng(r["pp"]))}</b></td><td><b>{e(rng(r["tg"]))}</b></td><td class=hide><b>{e(secs(r["ttft"]))}</b></td>'
+                  f'<td class="hide mut">{e(", ".join(r["sources"]) or "—")}</td></tr>' for r in rows)
+    m = est.get("model") or {}
+    return ('<h4>Flipper One (RK3576) estimate from every board tested</h4><div class=mut style="margin-bottom:6px">'
+            'Estimates, not measurements, interpolated from every board that ran the model ('
+            + e(", ".join(m.get("boards", []))) + '). Each board is described by its CPU (cores, clock, and the core\'s '
+            'speed per clock) and its memory bandwidth. Prompt reading is limited by the CPU, so it scales with the CPU; '
+            'the Cortex-A76 (Pi 5, RK3588) does ' + f'{m.get("a76_per_clock", 0):g}' + '× the work per clock of the '
+            'Flipper One\'s Cortex-A72, measured from the prompt speeds of the models both ran. Writing each word costs '
+            'CPU time plus memory time; both parts are fitted per model across the boards and evaluated for the Flipper '
+            'One: 4 Cortex-A72 cores at 2.2 GHz, and 32-bit LPDDR5 at ' + "–".join(f"{x:g}" for x in m.get("rk_bw", []))
+            + ' GB/s (its speed grade is unpublished, hence a range). Memory comes from boards with 4 KB memory pages, '
+            'like the Flipper One\'s Debian (the Pi 5\'s kernel uses 16 KB pages, which overstates it: shown as "under" '
+            'when it is the only measurement). First answer: the app\'s ~3,000-token first request.</div>'
+            f'<table><tr><th>Model</th><th>Peak RAM (budget {rows[0]["budget"]:g} GB)</th><th>Prompt t/s</th><th>Tokens/s</th>'
+            f'<th class=hide>First answer</th><th class=hide>From</th></tr>{trs}</table>')
+
+
 def render_boards(boards, tier):
     """Measured numbers from the other boards (Raspberry Pi 5s, the RK3588 Pocket Reform) for one tier. Their
-    Cortex-A76 cores are faster than the Flipper One's A72s: an upper bound, so no Flipper One estimate."""
+    Cortex-A76 cores are faster than the Flipper One's A72s; they feed the combined estimate."""
     e = html.escape
     n = lambda x: "—" if x is None else f"{x:g}"  # noqa: E731
     out = ""
@@ -376,15 +443,22 @@ def render_boards(boards, tier):
         for t in bd["tiers"]:
             if t["tier"] != tier.lower():
                 continue
-            bw = (bd.get("membw") or {}).get("read_gbs")
+            sys.path.insert(0, str(ROOT / "scripts/pibench"))
+            import report
+            arch, ghz, bw = report.HW.get(bd["board"], ("Cortex-A76", None, None))
+            p16 = bd["board"].startswith(report.PAGE16)
+            fit = lambda r: (f'{r["peak_gb"]:g} GB*' if p16 and r.get("peak_gb") is not None  # noqa: E731
+                             else _fit(r, t["load"]))
             trs = "".join(
-                f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(_fit(r, t["load"]))}</td>'
+                f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(fit(r))}</td>'
                 f'<td>{n(r["pp"])}</td><td>{n(r["tg"])}</td><td class=hide>{n(r["ttft"])}{" s" if r.get("ttft") is not None else ""}</td>'
                 f'<td class=mut>{"under load" if r["condition"] == "flipper" else "idle"}{" · hot" if r.get("hot") else ""}</td></tr>'
                 for r in t["rows"])
-            out += (f'<h4>{e(bd["name"])}: faster cores (upper bound)</h4><div class=mut style="margin-bottom:6px">'
-                    f'{n(bd.get("arm_mhz"))} MHz Cortex-A76' + (f', memory read {bw:g} GB/s' if bw else "")
-                    + '. Faster than the Flipper One\'s Cortex-A72 cores, so these are an upper bound, not an estimate. '
+            out += (f'<h4>{e(bd["name"])}: measured</h4><div class=mut style="margin-bottom:6px">'
+                    f'4 {arch} cores at {n(ghz)} GHz' + (f', {bw:g} GB/s memory (nominal)' if bw else "")
+                    + ('. *Memory reads high on this board: its kernel uses 16 KB memory pages (4 KB on the Flipper One)'
+                       if p16 else "")
+                    + '. Faster cores than the Flipper One\'s Cortex-A72; these measurements feed the estimate above. '
                     '"hot": the run reached the board\'s thermal limit, where the clock is lowered.'
                     f' Measured {e(bd.get("updated") or "")}.</div>'
                     f'<table><tr><th>Model</th><th>Peak RAM (budget {t["budget"]:g} GB)</th><th>Prompt t/s</th><th>Tokens/s</th>'

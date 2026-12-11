@@ -10,6 +10,7 @@ measured speed for the 8B model estimates Flung on that board until it can run t
 Writes data/v02/flung/speed-<host>.json. Ends with "done flung-speed".
 """
 import json
+import sys
 import random
 import subprocess
 import time
@@ -47,7 +48,14 @@ def log_doc(lines=70):
     return "\n".join(out)
 
 
+ESSAY = ("Explain in detail, in about 450 words, how to harden a small home Linux server that runs SSH and a web "
+         "server: accounts and keys, the firewall, updates, logging, and backups. Use plain paragraphs.")
+LONGOUT = "--longout" in sys.argv  # long answers only: Flung writes whole 128-token blocks, so short replies understate it
+
+
 def requests():
+    if LONGOUT:
+        return {"essay": ([{"role": "user", "content": ESSAY}], 640)}
     doc = log_doc()
     return {"short": ([{"role": "user", "content": SHORT}], 256),
             "long": ([{"role": "user", "content": f"{doc}\n\nWhich services does this log show failing, and why?"}], 128)}
@@ -107,7 +115,7 @@ def main():
     if not PACIFIC.exists():
         from huggingface_hub import hf_hub_download
         hf_hub_download("espressocheese/delphyn-micro-pacific", PACIFIC.name, local_dir=PACIFIC.parent)
-    out = ROOT / "data/v02/flung/speed-framework.json"
+    out = ROOT / f"data/v02/flung/speed-framework{'-longout' if LONGOUT else ''}.json"
     results = json.loads(out.read_text()) if out.exists() else {}
     for t in (4, 8):
         for name, cmd in [
@@ -118,11 +126,17 @@ def main():
             (f"granite-8b-Q4_K_M-t{t}", [LLAMA_BIN, "-m", PACIFIC, "-t", t, "-c", "4096", "-np", "1", "--jinja",
                                          "--host", "127.0.0.1", "--port", PORT, "--no-webui"]),
         ]:
-            if name in results:
+            if name in results or (LONGOUT and "Q8_0" in name):
                 continue
             results[name] = run(name, cmd)
             out.write_text(json.dumps(results, indent=1))
     for t in (4, 8):
+        if LONGOUT:
+            g, f = results[f"granite-8b-Q4_K_M-t{t}"]["essay"], results[f"flung-Q4_K_M-t{t}"]["essay"]
+            rate = lambda r: (r["completion_tokens"] or 0) / r["seconds"]  # noqa: E731
+            print(f"[speed] {t} threads, long answer: Flung Q4_K_M {f['completion_tokens']} tokens at {rate(f):.2f} t/s, "
+                  f"Granite 8B {g['completion_tokens']} tokens at {rate(g):.2f} t/s ({rate(g) / rate(f):.1f}x)", flush=True)
+            continue
         g = results[f"granite-8b-Q4_K_M-t{t}"]
         for q in ("Q4_K_M", "Q8_0"):
             f = results[f"flung-{q}-t{t}"]
