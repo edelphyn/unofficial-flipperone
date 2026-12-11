@@ -583,6 +583,15 @@ def collect():
             jl = (jl if isinstance(jl, list) else []) + rows
         else:
             remote_err[name] = rows.get("error", "unreachable")
+    # jobs for an attached device (the Tiiny on the Mac's USB) run their client on the host: list them under the
+    # device, while their job pages stay on the host (its logs are mirrored there)
+    dev = device_jobs()
+    if isinstance(jl, list):
+        for r in jl:
+            d = dev.get(r.get("job"))
+            if d:
+                r.setdefault("link_machine", r.get("machine", "local"))  # cached rows come back already moved
+                r["machine"] = d
     return {"remote_errors": remote_err, "time": time.strftime("%Y-%m-%d %H:%M:%S"), "jobs": jl, "machine": machine(),
             "finished": [f for f in finished_jobs({r["job"] for r in jl} if isinstance(jl, list) else set())
                          if primary_job(f)] if isinstance(jl, list) else [],
@@ -634,6 +643,26 @@ def remote_jobs(name, cfg, refresh=False):
     elif name not in _REMOTE:
         _REMOTE[name] = (0, None)
     return rows
+
+
+def device_jobs():
+    """job id -> device node (machines.json caps "via") for queue jobs pinned to or running on a device."""
+    try:
+        caps = json.loads(MACHINES_FILE.read_text()).get("caps", {})
+        q = json.loads((ROOT / "release/queue.json").read_text())
+    except (OSError, ValueError):
+        return {}
+    devs = {n for n, c in caps.items() if c.get("via")}
+    return {t["id"]: (t.get("node") or t.get("pin")) for t in q.get("tasks", [])
+            if (t.get("node") or t.get("pin")) in devs}
+
+
+def device_labels():
+    try:
+        m = json.loads(MACHINES_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {n: m["nodes"][n].get("label", n) for n, c in m.get("caps", {}).items() if c.get("via") and n in m["nodes"]}
 
 
 def mirror_dir(name):
@@ -897,13 +926,14 @@ def render(s):
                     if d else "")
 
         def link(r):
-            m = r.get("machine", "local")
+            m = r.get("link_machine", r.get("machine", "local"))
             return f'/job/{e(r["job"])}' if m == "local" else f'/job/{e(m)}/{e(r["job"])}'
 
         mcfg = machines()
         mlabel = {"local": mcfg.get("local", "this machine"), mcfg.get("self", "local"): mcfg.get("local", "this machine"),
                   **{k: v.get("label", k) for k, v in mcfg.get("remote", {}).items()}}
-        morder = ["local"] + list(mcfg.get("remote", {}))
+        mlabel.update(device_labels())
+        morder = ["local"] + list(mcfg.get("remote", {})) + list(device_labels())
 
         def grouped(rs, render_row, ncols):
             """Rows under one heading per machine (only machines with rows, plus unreachable ones)."""
