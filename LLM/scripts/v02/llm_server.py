@@ -43,6 +43,11 @@ MODELS = {
                                 "z13": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf",
                                 "laptop": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-Q8_K_XL.gguf"},
                        "extra": {}, "slots": 8, "ctx": 16384},
+    # test only (user, 2026-12-11): Black Forest Labs' block-diffusion LM, run with the community Flung patch's
+    # llama-flung-server (one request at a time, its own sampler; context at most 16K)
+    "flung-8b": {"label": "Flung 8B (Black Forest Labs, CC BY-NC 4.0), Q8_0: block diffusion, test only",
+                 "gguf": {"laptop": "flipper-one-llm/models/flung-8b-gguf/flung-8b-Q8_0.gguf"},
+                 "extra": {}, "slots": 1, "ctx": 16384, "runtime": "flung"},
     # 16 GB tier student candidates at the size they would ship (user, 2026-12-10: test gpt-oss-20b vs Inkling 2 Mini)
     "gpt-oss-20b": {"label": "gpt-oss-20b (OpenAI, Apache-2.0), MXFP4 (as released), reasoning effort low",
                     "gguf": {"laptop": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-MXFP4.gguf",
@@ -80,6 +85,7 @@ SERVER = {"mac": "flipper-one-v02/tools/llama.cpp/build-metal/bin/llama-server",
           "spark": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server",
           "z13": "flipper-one-llm/tools/llama.cpp/build-vulkan/bin/llama-server",
           "laptop": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server"}
+FLUNG_SERVER = {"laptop": "flipper-one-llm/tools/llama.cpp-flung/build-cuda/bin/llama-flung-server"}
 SLOTS = {"z13": 4, "laptop": 2}  # shared-memory / 8 GB GPU machines: fewer parallel requests, smaller KV cache
 # the laptop's CUDA build runs inside its llmcuda container (CUDA 12.9 runtime)
 PREFIX = {"laptop": ["distrobox", "enter", "llmcuda", "--"]}
@@ -122,6 +128,9 @@ class Server:
         if k in AUTO_FIT:
             i = cmd.index("-ngl")
             del cmd[i:i + 2]
+        if c.get("runtime") == "flung":  # no slots or llama-server flags; -ngl defaults to "as many layers as fit"
+            cmd = [str(HOME / FLUNG_SERVER[k]), "-m", str(HOME / c["gguf"][k]), "--host", "127.0.0.1",
+                   "--port", str(self.port), "-c", str(c["ctx"])]
         cmd = PREFIX.get(k, []) + cmd
         print(f"[server] {self.key}: {' '.join(cmd)}", flush=True)
         self.log.parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +157,7 @@ class Server:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
         if kind() in PREFIX:  # stopping the container client doesn't always stop the server inside it
-            subprocess.run(PREFIX[kind()] + ["pkill", "-f", f"[l]lama-server .*--port {self.port}"], capture_output=True)
+            subprocess.run(PREFIX[kind()] + ["pkill", "-f", f"[l]lama-(flung-)?server .*--port {self.port}"], capture_output=True)
 
     def chat(self, messages, max_tokens=2048, temperature=0.3, timeout=1800):
         """(reply text, {"prompt_tokens", "completion_tokens", "seconds"})"""

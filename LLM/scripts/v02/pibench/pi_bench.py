@@ -20,7 +20,7 @@ Per model and condition:
      mmap; Dory: 2 loops + NVIDIA's flags): system prompt + all 25 tools + a question, then a follow-up that
      reuses the cached prefix. Records prompt/generation speed, time to first token, peak RSS, lowest free RAM,
      temperature and throttling.
-Results: ~/pibench/results/pi4.json (rewritten after every run). Ends with "done bench".
+Results: ~/pibench/results/<board>.json, pi4.json for the Pi 4 4 GB (rewritten after every run); see board(). Ends with "done bench".
 """
 import argparse
 import json
@@ -35,8 +35,25 @@ from pathlib import Path
 H = Path.home()
 W = H / "pibench"
 OUT = W / "results"
-MAIN = W / "llama.cpp/build/bin"
-DORY = W / "llama.cpp-dory/build/bin"
+
+
+def board():
+    """(tag, generation, nominal RAM GB). The same SD card moves between boards (Pi 4 4 GB, Pi 5 8 GB, Pi 5 16 GB):
+    each board gets its own llama.cpp builds (a Pi 5 build won't run on a Pi 4) and its own results file.
+    The Pi 4 4 GB keeps the original names (build/, pi4.json)."""
+    model = Path("/proc/device-tree/model").read_text().strip("\0 \n")
+    gen = 5 if "Pi 5" in model else 4
+    total = next(int(l.split()[1]) * 1024 for l in open("/proc/meminfo") if l.startswith("MemTotal:"))
+    gb = next(n for n in (1, 2, 4, 8, 16, 32) if total <= n * 2**30)
+    return ("pi4" if gen == 4 and gb == 4 else f"pi{gen}-{gb}gb"), gen, gb
+
+
+BOARD, GEN, BOARD_GB = board()
+BUILD = "build" if GEN == 4 else f"build-pi{GEN}"
+MAIN = W / "llama.cpp" / BUILD / "bin"
+DORY = W / "llama.cpp-dory" / BUILD / "bin"
+TIER_GB = {"nano": 4, "micro": 8, "mini": 16}         # Flipper One RAM per tier
+BUDGETS = {"nano": 2.1, "micro": 5.3, "mini": 13.0}   # model-process budget per tier
 BUDGET_GB = 2.1     # 4 GB tier model-process budget
 SLACK_GB = 0.25
 MODELS = {  # id: file, engine, label
@@ -45,9 +62,15 @@ MODELS = {  # id: file, engine, label
     "nano-arctic": ("Delphyn-Nano-Arctic-v0.1-Q4_K_M.gguf", "main", "Nano Arctic (Gemma 4 E2B, Q4_K_M)"),
     "nano-antarctic": ("Delphyn-Nano-Antarctic-v0.1-Q3_K_M.gguf", "dory", "Nano Antarctic (Dory 1.0 4B, Q3_K_M, 2 loops)"),
 }
-MICRO = {  # 8 GB models that run on the 4 GB Pi: speed only (the 8 GB Flipper has more RAM than this Pi)
+MICRO = {  # 8 GB models; on the 4 GB Pi only the first two run (speed only: the 8 GB Flipper has more RAM)
     "micro-antarctic": ("Delphyn-Micro-Antarctic-v0.1-Q4_K_M.gguf", "dory", "Micro Antarctic (Dory 1.0 4B, Q4_K_M, 2 loops)"),
     "micro-arctic": ("Delphyn-Micro-Arctic-v0.1-Q4_0.gguf", "main", "Micro Arctic (Gemma 4 E4B, Q4_0)"),
+    "micro-pacific": ("Delphyn-Micro-Pacific-v0.1-Q4_K_M.gguf", "main", "Micro Pacific (Granite 4.2 8B, Q4_K_M)"),
+    "micro-atlantic": ("Delphyn-Micro-Atlantic-v0.1-Q8_0.gguf", "main", "Micro Atlantic, now Micro Indian's base (Gemma 4 E2B, Q8_0)"),
+}
+MICRO_ON_4GB = ["micro-antarctic", "micro-arctic"]
+MINI = {  # 16 GB models with a CPU GGUF on the card
+    "mini-antarctic": ("Delphyn-Mini-Antarctic-v0.1-IQ3_XXS.gguf", "main", "Mini Antarctic (Inkling 2 Mini, IQ3_XXS)"),
 }
 QUESTIONS = ["Which processes are listening on network ports right now, and is anything unusual?",
              "In two sentences: what is the difference between WPA2 and WPA3?"]
@@ -289,18 +312,20 @@ def main():
     ap.add_argument("--models", default=",".join(MODELS))
     ap.add_argument("--conditions", default="idle,flipper,traffic")
     ap.add_argument("--reps", type=int, default=3)
-    ap.add_argument("--tier", choices=["nano", "micro"], default="nano",
-                    help="micro: the 8 GB models that run here, idle only, no ballast (stored as condition micro-idle)")
+    ap.add_argument("--tier", choices=["nano", "micro", "mini"], default="nano",
+                    help="a tier whose Flipper One has more RAM than this board runs idle only, no ballast, speed only "
+                         "(e.g. micro on the 4 GB Pi 4: condition micro-idle)")
     a = ap.parse_args()
-    table = MODELS if a.tier == "nano" else MICRO
-    if a.tier == "micro":
-        global BUDGET_GB
-        BUDGET_GB = 5.3  # the 8 GB tier's model budget (fits_budget is informational here: the Pi has 3.8 GB)
+    global BUDGET_GB
+    table = {"nano": MODELS, "micro": MICRO, "mini": MINI}[a.tier]
+    BUDGET_GB = BUDGETS[a.tier]  # the ballast leaves this much (+ slack) for the model
+    if a.models == ",".join(MODELS):
+        a.models = ",".join(MICRO_ON_4GB if a.tier == "micro" and BOARD_GB < 8 else table)
+    if BOARD_GB < TIER_GB[a.tier]:  # fits_budget is informational then: the board has less RAM than the tier's Flipper
         a.conditions = "idle"
-        if a.models == ",".join(MODELS):
-            a.models = ",".join(MICRO)
+    log(f"board {BOARD} ({BOARD_GB} GB), tier {a.tier}, budget {BUDGET_GB} GB, builds in {BUILD}/")
     OUT.mkdir(parents=True, exist_ok=True)
-    rf = OUT / "pi4.json"
+    rf = OUT / f"{BOARD}.json"
     res = json.loads(rf.read_text()) if rf.exists() else {}
     manifest = json.loads((W / "manifest.json").read_text())
     samp = {m["id"]: m.get("sampling", {}) for m in manifest["models"]}
