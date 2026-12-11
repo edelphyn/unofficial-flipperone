@@ -26,7 +26,8 @@ from run_model import item_hash  # noqa: E402
 BAKE = ROOT / "data/v02/bakeoff"
 FAMILY = {"gpt-oss-120b": "gpt-oss", "gpt-oss-120b-medium": "gpt-oss", "mistral-large-3": "mistral", "ergo": "ergo",
           "laguna-s-2.1": "laguna", "inkling-2-mini": "inkling", "inkling-2-small": "inkling",
-          "mistral-small-4": "mistral", "mistral-large-4": "mistral", "gemma-4-31b": "gemma"}
+          "mistral-small-4": "mistral", "mistral-large-4": "mistral", "gemma-4-31b": "gemma",
+          "flung-8b": "flung"}
 JUDGED_TASKS = ("qgen", "rag_answer", "rag_unanswerable", "teach", "style")
 
 RUBRIC = {
