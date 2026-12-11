@@ -211,8 +211,11 @@ def main():
         si, sn = map(int, a.shard.split("/"))
         jobs = jobs[si::sn]
     done = set()
-    if out.exists():
-        done = {r["id"] for r in map(json.loads, open(out)) if "error" not in r}
+    # every answer file of this teacher here counts (round 1, other shards, the Tiiny's), so a new round or a re-split
+    # writes nothing twice; --redo-failed only looks at its own output
+    for g in ([out] if a.redo_failed else OUT_DIR.glob(f"rag-{a.model}*.jsonl")):
+        if g.exists():
+            done |= {r["id"] for r in map(json.loads, open(g)) if "error" not in r}
     todo = []
     for q, un in jobs:
         i = f"{'u' if un else 'a'}{h(q['pack'] + str(q['passage_id']) + q['question']):012x}"

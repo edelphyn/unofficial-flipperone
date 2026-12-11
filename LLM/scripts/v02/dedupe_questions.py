@@ -26,13 +26,14 @@ OUT = GEN / "dedupe.jsonl"
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--threshold", type=float, default=0.92)
+    ap.add_argument("--device", default="cuda", help="cpu when the GPU is busy (300M embedder: minutes on a CPU)")
     a = ap.parse_args()
     import check_questions
     import embed_packs
     from sentence_transformers import SentenceTransformer
     qs = check_questions.questions()
     repo, qpre, _, max_len = embed_packs.MODELS["gemma-300m"]
-    model = SentenceTransformer(repo, device="cuda")
+    model = SentenceTransformer(repo, device=a.device)
     model.max_seq_length = max_len
     v = model.encode([qpre + q["question"] for q in qs], batch_size=128, normalize_embeddings=True,
                      convert_to_numpy=True, show_progress_bar=True).astype(np.float32)

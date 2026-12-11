@@ -55,7 +55,12 @@ BUILD = "build" if GEN == "pi4" else f"build-{GEN}"
 IS_PI = GEN.startswith("pi")
 # RK3588: 4 big (A76) + 4 little (A55) cores. The 4 threads go on the big cores, like the RK3576's 4 A72s (cpus 4-7).
 PIN = ["taskset", "-c", "4-7"] if GEN == "rk3588" else []
-COOL_C = 55 if IS_PI else 70  # the passively cooled Pocket Reform idles in the 60s
+# Cool-down before each run. The passively cooled Pocket Reform idles at ~63 C and reached 89 C (throttled) in one
+# llama-bench run, so off the Pi every prompt/generation repetition runs on its own, each after a cool-down (user
+# 2026-12-11: longer cool-downs), and the wait may take up to 30 min.
+COOL_C = 55 if IS_PI else 66
+COOL_MAXWAIT = 600 if IS_PI else 1800
+SPLIT_REPS = not IS_PI
 WIFI = next((d.name for d in sorted(Path("/sys/class/net").iterdir()) if (d / "wireless").exists()), "wlan0")
 MAIN = W / "llama.cpp" / BUILD / "bin"
 DORY = W / "llama.cpp-dory" / BUILD / "bin"
@@ -219,19 +224,36 @@ class Sampler(threading.Thread):
 
 def bench(mid, path, engine, reps):
     binp = (DORY if engine == "dory" else MAIN) / "llama-bench"
-    cmd = PIN + [str(binp), "-m", str(path), "-t", "4", "-p", "512", "-n", "128", "-r", str(reps), "-o", "json"]
-    log(f"{mid}: llama-bench pp512/tg128 x{reps}")
+    base = PIN + [str(binp), "-m", str(path), "-t", "4", "-o", "json"]
+    runs = ([["-p", "512", "-n", "128", "-r", str(reps)]] if not SPLIT_REPS else
+            [["-p", "512", "-n", "0", "-r", "1"]] * reps + [["-p", "0", "-n", "128", "-r", "1"]] * reps)
+    log(f"{mid}: llama-bench pp512/tg128 x{reps}" + (", each repetition after a cool-down" if SPLIT_REPS else ""))
     s = Sampler(); s.start()
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=7200)
+    speeds = {"pp512_tps": [], "tg128_tps": []}
+    for i, extra in enumerate(runs):
+        if SPLIT_REPS:
+            cool(quiet=True)
+        p = subprocess.run(base + extra, capture_output=True, text=True, timeout=7200)
+        if p.returncode != 0:
+            env = s.result()
+            log(f"{mid}: llama-bench FAILED (exit code {p.returncode}): {p.stderr[-400:]}")
+            return {"error": p.stderr[-400:], **env}
+        for r in json.loads(p.stdout):
+            if SPLIT_REPS:
+                speeds["pp512_tps" if r["n_prompt"] else "tg128_tps"].append(r["avg_ts"])
+            else:
+                key = "pp512_tps" if r["n_prompt"] else "tg128_tps"
+                speeds[key] = [r["avg_ts"]]
+                speeds[key.replace("tps", "sd")] = r["stddev_ts"]
     env = s.result()
-    if p.returncode != 0:
-        log(f"{mid}: llama-bench FAILED (exit code {p.returncode}): {p.stderr[-400:]}")
-        return {"error": p.stderr[-400:], **env}
     out = {**env}
-    for r in json.loads(p.stdout):
-        key = "pp512_tps" if r["n_prompt"] else "tg128_tps"
-        out[key] = round(r["avg_ts"], 2)
-        out[key.replace("tps", "sd")] = round(r["stddev_ts"], 2)
+    for key in ("pp512_tps", "tg128_tps"):
+        v = speeds[key]
+        if v:
+            mean = sum(v) / len(v)
+            out[key] = round(mean, 2)
+            sd = speeds.get(key.replace("tps", "sd"))
+            out[key.replace("tps", "sd")] = round(sd if sd is not None else (sum((x - mean) ** 2 for x in v) / max(len(v) - 1, 1)) ** 0.5, 2)
     log(f"{mid}: pp512 {out.get('pp512_tps')} t/s, tg128 {out.get('tg128_tps')} t/s, "
         f"{env['max_temp_c']} C max, throttle {env['throttle_flags']}")
     return out
@@ -314,12 +336,15 @@ def serve(mid, path, engine, manifest, sampling):
     return out
 
 
-def cool(limit=None, maxwait=600):
-    limit = limit or COOL_C
+def cool(limit=None, maxwait=None, quiet=False):
+    limit, maxwait = limit or COOL_C, maxwait or COOL_MAXWAIT
     t0 = time.time()
+    t_start = temp()
     while temp() > limit and time.time() - t0 < maxwait:
         time.sleep(10)
-    log(f"temperature {temp()} C, starting")
+    waited = time.time() - t0
+    if not quiet or waited > 30:
+        log(f"temperature {temp()} C, starting" + (f" (cooled from {t_start} C for {waited / 60:.1f} min)" if waited > 30 else ""))
 
 
 def make_room(path, keep, spare_gb=2.0):
