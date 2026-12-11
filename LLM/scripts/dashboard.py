@@ -662,7 +662,20 @@ def device_labels():
         m = json.loads(MACHINES_FILE.read_text())
     except (OSError, ValueError):
         return {}
-    return {n: m["nodes"][n].get("label", n) for n, c in m.get("caps", {}).items() if c.get("via") and n in m["nodes"]}
+    labels = {n: m["nodes"][n].get("label", n) for n, c in m.get("caps", {}).items() if c.get("via") and n in m["nodes"]}
+    if "pi4" in labels:  # one SD card moves between the Pi 4 and the two Pi 5s: name the board that is in now
+        labels["pi4"] = pi_label(labels["pi4"])
+    return labels
+
+
+def pi_label(default):
+    """'Raspberry Pi 5 (8 GB) · Flipper One stand-in' from the Pi probe's status ("Pi 5 (8 GB board), ..."), else default."""
+    try:
+        st = json.loads((ROOT / "runs/cluster/state.json").read_text())["nodes"]["pi4"].get("_status") or ""
+    except (OSError, ValueError, KeyError):
+        return default
+    mt = re.match(r"(Pi \d+) \((\d+) GB board\)", st)
+    return f"Raspberry {mt.group(1)} ({mt.group(2)} GB) · SD-card benchmark board" if mt else default
 
 
 def mirror_dir(name):

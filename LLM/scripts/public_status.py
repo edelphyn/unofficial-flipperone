@@ -117,7 +117,9 @@ def params_of(base):
 
 
 MEMORY = {"Nano": "4 GB", "Micro": "8 GB", "Mini": "16 GB", "Ultra": "80 GB"}
-PHYSICAL = 6  # machines and accelerators: Z13, Spark, Framework, Mac Studio (its VM and macOS count once), Tiiny, Raspberry Pi 4
+# machines and accelerators that can work at once: Z13, Spark, Framework, Mac Studio (its VM and macOS count once),
+# Tiiny, MNT Pocket Reform, and one Raspberry Pi (the Pi 4 and the two Pi 5s share one SD card: one runs at a time)
+PHYSICAL = 7
 
 
 def about(hours):
@@ -298,104 +300,156 @@ def bench_summary():
     try:
         sys.path.insert(0, str(ROOT / "scripts/pibench"))
         import report
-        return report.summary()
+        b = report.summary()
+        others = [x for x in report.boards() if x["board"] != "pi4"]
+        if b is None and not others:
+            return None
+        return {**(b or {}), "boards": others}
     except Exception:  # noqa: BLE001  (the page must render without it)
         return None
 
 
-def render_bench(b):
-    """Device benchmarks: measured on a Raspberry Pi 4 under a Flipper One-like load, estimated for the RK3576."""
+BENCH_NOTE = ("Measured with the released v0.1 model files under each tier's Flipper One load: live packet capture (tshark) "
+              "of the Wi-Fi traffic, and the memory held to the tier's model budget; llama.cpp on 4 threads, 8K context, as "
+              "the Delphyn app runs it. Prompt t/s: reading speed (llama-bench pp512); tokens/s: writing speed (tg128); first "
+              "answer: time until the first word of a real app request (system prompt and all 25 tool definitions, about "
+              "3,000 tokens; follow-up questions reuse the cached prompt and start much sooner). Re-run as v0.2 models are released.")
+
+
+def _fit(r, budget):
+    e = html.escape
+    if r.get("oom"):
+        return "did not fit (out of memory)"
+    if r.get("peak_gb") is None:
+        err = str(r.get("error") or "").lower()
+        return ("did not finish (timed out)" if "timed out" in err else
+                "did not fit" if any(w in err for w in ("memory", "oom", "alloc")) else "did not finish" if err else "—")
+    return (f'{r["peak_gb"]:g} GB' + ("" if r.get("fits") or not budget else " (over)")
+            + (" (swapped)" if r.get("swapped") else ""))
+
+
+def render_tier_bench(b, tier):
+    """One tier's device benchmarks: the Pi 4 (with its Flipper One estimate) and every other board with results."""
     if not b:
         return ""
     e = html.escape
     n = lambda x: "—" if x is None else f"{x:g}"  # noqa: E731
-    def trs(rs, budget, traffic=False):
-        return "".join(tr(r, budget, traffic) for r in rs)
 
     def tr(r, budget, traffic):
-        if r.get("oom"):
-            fit = "did not fit (out of memory)"
-        elif r.get("error") and r.get("pi_tg") is None:
-            fit = "did not run"
-        elif r.get("peak_gb") is None:
-            fit = "did not fit" if r.get("error") else "—"
-        else:
-            fit = (f'{r["peak_gb"]:g} GB' + ("" if r.get("fits") or not budget else " (over)")
-                   + (" (swapped)" if r.get("swapped") else ""))
         rk_tg = "—" if not r.get("rk_tg") else f'{r["rk_tg"][0]:g}–{r["rk_tg"][1]:g}'
-        return (f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(fit)}</td>'
-                 f'<td>{n(r["pi_pp"])}</td><td>{n(r["pi_tg"])}</td><td class=hide>{n(r["pi_ttft"])}{" s" if r.get("pi_ttft") is not None else ""}</td>'
-                 f'<td><b>{n(r["rk_pp"])}</b></td><td><b>{e(rk_tg)}</b></td><td class=hide><b>{n(r["rk_ttft"])}{" s" if r.get("rk_ttft") is not None else ""}</b></td>'
+        return (f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(_fit(r, budget))}</td>'
+                f'<td>{n(r["pi_pp"])}</td><td>{n(r["pi_tg"])}</td><td class=hide>{n(r["pi_ttft"])}{" s" if r.get("pi_ttft") is not None else ""}</td>'
+                f'<td><b>{n(r["rk_pp"])}</b></td><td><b>{e(rk_tg)}</b></td><td class=hide><b>{n(r["rk_ttft"])}{" s" if r.get("rk_ttft") is not None else ""}</b></td>'
                 + (f'<td class="hide mut">{n(r.get("pi_pp_traffic"))} / {n(r.get("pi_tg_traffic"))}</td>' if traffic else "")
                 + '</tr>\n')
-    rows = trs(b["rows"], True, traffic=True)
     head = ('<tr><th>Model</th><th>{ram}</th><th>Pi 4 prompt t/s</th><th>Pi 4 tokens/s</th><th class=hide>Pi 4 first answer</th>'
             '<th>Flipper One prompt t/s (est.)</th><th>Flipper One tokens/s (est.)</th><th class=hide>Flipper One first answer (est.)</th>{extra}</tr>')
-    micro = ""
-    if b.get("micro_rows"):
-        micro = ('<h3 style="font-size:16px;margin:22px 0 4px">8 GB models that also run on the 4 GB Pi · speed only</h3>'
-                 '<div class=mut style="margin-bottom:8px">Run on the idle Pi with all its memory (no Flipper load): the 8 GB Flipper One '
-                 'has more memory than this Pi, so only the speeds carry over. Gemma 4 E4B runs memory-mapped, as the app '
-                 'runs it: its large per-layer embedding tables stay on storage and only the rows each word needs are read. '
-                 'Not run: Micro Pacific '
-                 '(Granite 4.2 8B, 5.35 GB) does not fit in the Pi\'s 3.8 GB.</div>'
-                 f'<table id=tblb2>{head.format(ram="Peak RAM", extra="")}{trs(b["micro_rows"], False)}</table>')
-    return f'''<h2 style="font-size:19px;margin:34px 0 4px">Delphyn v0.2 · device benchmarks</h2>
-<div class=mut style="margin-bottom:8px">Part of the v0.2 release: how fast the models run on Flipper One-class hardware. Measured with the released v0.1 model files; re-run as v0.2 models are released.</div>
-<h3 style="font-size:16px;margin:14px 0 4px">4 GB models under a Flipper One load</h3>
-<div class=mut style="margin-bottom:8px">Measured on a {e(b.get("board") or "Raspberry Pi 4")} ({b["arm_mhz"]} MHz, 4 GB) standing in for a 4 GB Flipper One: the same Cortex-A72 CPU cores, run as the Delphyn app runs the models (llama.cpp on 4 threads, 8K context), with the Flipper One's load on top: live packet capture (tshark) of the Wi-Fi traffic, and the memory held to the 4 GB tier's 2.1 GB model budget. Heavy network traffic is a separate test (last column): on the Pi 4, Wi-Fi traffic costs CPU time of its own. Flipper One (RK3576) columns are <b>estimates</b> from these measurements, not measurements.</div>
-<table id=tblb>{head.format(ram="Peak RAM (budget 2.1 GB)", extra="<th class=hide>Pi 4 with 16 Mbit/s Wi-Fi traffic (prompt / tokens per s)</th>")}
-{rows}</table>
-{micro}
-<p class=mut style="margin-top:8px">Prompt t/s: reading speed (llama-bench pp512); tokens/s: writing speed (tg128); first answer: time until the first word of a real app request (system prompt and all 25 tool definitions, about {next((r["prompt_tokens"] for r in b["rows"] if r.get("prompt_tokens")), "3,000")} tokens; follow-up questions reuse the cached prompt and start much sooner). Estimates: prompt speed × {b["pp_factor"]:g} (same cores, 2.2 GHz instead of {b["arm_mhz"]} MHz); tokens/s × {b["tg_factor"][0]:g}–{b["tg_factor"][1]:g} (writing is limited by memory speed: both chips have a 32-bit memory bus, the Pi 4 with LPDDR4-3200, the Flipper One with LPDDR5 of an unpublished speed grade). Measured {e(b.get("updated") or "")}.</p>
-'''
+    out = ""
+    if tier == "Nano" and b.get("rows"):
+        out += (f'<h4>{e(b.get("board") or "Raspberry Pi 4")} ({b["arm_mhz"]} MHz, 4 GB): same CPU cores as the Flipper One</h4>'
+                '<div class=mut style="margin-bottom:6px">The Pi 4 has the Flipper One\'s Cortex-A72 cores, so its numbers give a '
+                f'Flipper One (RK3576) <b>estimate</b>: prompt speed × {b["pp_factor"]:g} (2.2 GHz instead of {b["arm_mhz"]} MHz), '
+                f'tokens/s × {b["tg_factor"][0]:g}–{b["tg_factor"][1]:g} (writing is limited by memory speed: both have a 32-bit '
+                'memory bus, the Pi 4 with LPDDR4-3200, the Flipper One with LPDDR5 of an unpublished speed grade). Estimates, '
+                'not measurements. The last column is a separate test with heavy Wi-Fi traffic, which costs the Pi 4 CPU time.</div>'
+                f'<table>{head.format(ram="Peak RAM (budget 2.1 GB)", extra="<th class=hide>Pi 4 with 16 Mbit/s Wi-Fi traffic (prompt / tokens per s)</th>")}'
+                + "".join(tr(r, True, True) for r in b["rows"]) + '</table>')
+    if tier == "Micro" and b.get("micro_rows"):
+        out += ('<h4>Raspberry Pi 4 (4 GB) · speed only</h4><div class=mut style="margin-bottom:6px">8 GB models that also run '
+                'on the idle 4 GB Pi with all its memory (no Flipper load): only the speeds carry over. Micro Pacific (Granite 4.2 '
+                '8B, 5.35 GB) does not fit in the Pi\'s 3.8 GB.</div>'
+                f'<table>{head.format(ram="Peak RAM", extra="")}' + "".join(tr(r, False, False) for r in b["micro_rows"]) + '</table>')
+    out += render_boards(b.get("boards") or [], tier)
+    if not out:
+        return ""
+    return (f'<h3>Device benchmarks</h3><div class=mut style="margin-bottom:8px">{e(BENCH_NOTE)} '
+            f'Measured {e(b.get("updated") or "")}.</div>' + out)
 
+
+def render_boards(boards, tier):
+    """Measured numbers from the other boards (Raspberry Pi 5s, the RK3588 Pocket Reform) for one tier. Their
+    Cortex-A76 cores are faster than the Flipper One's A72s: an upper bound, so no Flipper One estimate."""
+    e = html.escape
+    n = lambda x: "—" if x is None else f"{x:g}"  # noqa: E731
+    out = ""
+    for bd in boards:
+        for t in bd["tiers"]:
+            if t["tier"] != tier.lower():
+                continue
+            bw = (bd.get("membw") or {}).get("read_gbs")
+            trs = "".join(
+                f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(_fit(r, t["load"]))}</td>'
+                f'<td>{n(r["pp"])}</td><td>{n(r["tg"])}</td><td class=hide>{n(r["ttft"])}{" s" if r.get("ttft") is not None else ""}</td>'
+                f'<td class=mut>{"under load" if r["condition"] == "flipper" else "idle"}{" · hot" if r.get("hot") else ""}</td></tr>'
+                for r in t["rows"])
+            out += (f'<h4>{e(bd["name"])}: faster cores (upper bound)</h4><div class=mut style="margin-bottom:6px">'
+                    f'{n(bd.get("arm_mhz"))} MHz Cortex-A76' + (f', memory read {bw:g} GB/s' if bw else "")
+                    + '. Faster than the Flipper One\'s Cortex-A72 cores, so these are an upper bound, not an estimate. '
+                    '"hot": the run reached the board\'s thermal limit, where the clock is lowered.'
+                    f' Measured {e(bd.get("updated") or "")}.</div>'
+                    f'<table><tr><th>Model</th><th>Peak RAM (budget {t["budget"]:g} GB)</th><th>Prompt t/s</th><th>Tokens/s</th>'
+                    f'<th class=hide>First answer</th><th></th></tr>{trs}</table>')
+    return out
+
+
+TIERS = [("Nano", "4 GB", "4 GB Flipper One"), ("Micro", "8 GB", "8 GB Flipper One"),
+         ("Mini", "16 GB", "16 GB Flipper One"), ("Ultra", "80 GB", "80 GB machines (Tiiny)")]
 
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>Delphyn · training status</title>
 <style>
-:root{{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e5e5ea;--bar:#2f6fde;--ok:#1f8a4c}}
-@media(prefers-color-scheme:dark){{:root{{--bg:#111214;--fg:#f2f2f4;--mut:#9a9aa2;--line:#2a2b30;--bar:#6aa0ff;--ok:#4cc27e}}}}
+:root{{--bg:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e5e5ea;--bar:#2f6fde;--ok:#1f8a4c;--tab:#f2f2f5}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#111214;--fg:#f2f2f4;--mut:#9a9aa2;--line:#2a2b30;--bar:#6aa0ff;--ok:#4cc27e;--tab:#1c1d21}}}}
 body{{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}}
-main{{max-width:860px;margin:0 auto;padding:28px 18px 40px}}
+main{{max-width:900px;margin:0 auto;padding:28px 18px 40px}}
 h1{{font-size:24px;margin:0 0 4px}} .mut{{color:var(--mut)}}
-.sum{{display:flex;gap:28px;flex-wrap:wrap;margin:18px 0 22px}} .sum b{{display:block;font-size:26px}}
-table{{width:100%;border-collapse:collapse}} th,td{{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line);vertical-align:middle}}
+h2{{font-size:19px;margin:22px 0 4px}} h3{{font-size:16px;margin:26px 0 4px}} h4{{font-size:15px;margin:16px 0 2px}}
+.sum{{display:flex;gap:28px;flex-wrap:wrap;margin:18px 0 18px}} .sum b{{display:block;font-size:26px}}
+table{{width:100%;border-collapse:collapse;margin-bottom:8px}} th,td{{text-align:left;padding:10px 6px;border-bottom:1px solid var(--line);vertical-align:middle}}
 th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);font-weight:600}}
 .track{{height:6px;background:var(--line);border-radius:3px;min-width:90px}} .fill{{height:6px;background:var(--bar);border-radius:3px}}
 .done .fill{{background:var(--ok)}} #live.on{{color:#e5243b;font-weight:600}} #live.on .dot{{display:inline-block;width:8px;height:8px;margin:0 2px 1px 0;border-radius:50%;background:#e5243b;vertical-align:middle;animation:pulse 2s ease-in-out infinite}} @keyframes pulse{{0%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,.6)}} 50%{{opacity:.35}} 70%{{box-shadow:0 0 0 7px rgba(229,36,59,0)}} 100%{{opacity:1;box-shadow:0 0 0 0 rgba(229,36,59,0)}}}} a{{color:inherit}} .rel{{color:var(--ok);font-weight:600}}
 .ev{{font-size:13px}} @media(max-width:600px){{.hide{{display:none}}}}
+.tabs{{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px;padding:4px;background:var(--tab);border-radius:10px;position:sticky;top:0;z-index:2}}
+.tabs button{{flex:1 1 auto;border:0;background:transparent;color:var(--fg);font:inherit;padding:8px 12px;border-radius:7px;cursor:pointer;white-space:nowrap}}
+.tabs button[aria-selected=true]{{background:var(--bg);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.15)}}
+.tabs button .mut{{font-size:13px}} section[hidden]{{display:none}}
+select{{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:3px 6px}}
 </style></head><body><main>
 <h1>Delphyn · training status</h1>
 <div class=mut>Computers on flying dolphins. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
-<div class=sum><div><b id=busy>{busy} / {machines}</b><span class=mut>machines / accelerators working</span></div></div>
-<h2 style="font-size:19px;margin:22px 0 4px">Delphyn v0.2 · data preparation</h2>
-<div class=mut style="margin-bottom:8px">The next release: public knowledge packs the models search, phishing and malware checks, coding, and log and radio-data analysis.</div>
-<table id=tbl2><tr><th>Step</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
-{v02rows}</table>
-<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.2 · models</h2>
-<div class=sum><div><b>{v02total}</b><span class=mut>models planned</span></div>
-<div><b>{v02released} / {v02total}</b><span class=mut>released</span></div></div>
-<div class=mut style="margin:-10px 0 8px">Trained smallest first: 4 GB, then 8 GB, then 16 GB, then Ultra. Each tier has one long-context option, named Indian: it gets extra training on whole documents and long logs, and ships with the longest context that fits the device's memory. Training starts when the data is ready; the base models are confirmed just before.</div>
-<table id=tbl3><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th></tr>
-{v02models}</table>
-{bench}<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
-<div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div></div>
-<table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
-{rows}</table>
-<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Release: the Delphyn release a model belongs to (v0.1 now; v0.2 models appear as they start). Active parameters: the parameters used for each token (mixture-of-experts models use a few experts per token; Inkling 2 Mini loops its layers three times; Gemma 4 E2B and E4B count their per-layer embedding tables apart). Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
+<div class=sum><div><b id=busy>{busy} / {machines}</b><span class=mut>of up to {machines} machines / accelerators working</span></div>
+<div><b id=rel>{released} / {total}</b><span class=mut>v0.1 models released</span></div>
+<div><b>{v02released} / {v02total}</b><span class=mut>v0.2 models released</span></div></div>
+<nav class=tabs role=tablist aria-label="Sections">{tabs}</nav>
+{panels}
+<p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. v0.2 models are trained smallest first (4 GB, then 8 GB, then 16 GB, then Ultra) once the data is ready; each tier has one long-context option, named Indian, trained on whole documents and long logs and shipped with the longest context that fits the device's memory. Active parameters: the parameters used for each token (mixture-of-experts models use a few experts per token; Inkling 2 Mini loops its layers three times; Dory loops 40 of its layers twice; Gemma 4 E2B and E4B count their per-layer embedding tables apart). Evaluation (v0.1): on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
 </main><script>
 (function(){{
 var LIVE="https://live.m3t0s1m-hpc.com/status.json";
-var upd="{updated}";
+var upd="{updated}",PREP_DONE={prep_done},TIERS={tiers_js};
 function tick(){{var t=new Date(upd);if(isNaN(t))return;var s=Math.max(0,Math.round((Date.now()-t)/1000)),m=Math.round(s/60);
 document.getElementById("upd").textContent=(s<60?s+" s ago":m<120?m+" min ago":Math.round(m/60)+" h ago")+" ("+t.toLocaleString()+")";}}
 function td(text,cls){{var c=document.createElement("td");if(cls)c.className=cls;if(text!=null)c.textContent=text;return c;}}
+// tabs: the choice is kept in the address (#nano) and across reloads
+var tabs=document.querySelectorAll(".tabs button"),TK="pubtab:"+location.pathname;
+function show(id,keep){{var ok=false;tabs.forEach(function(b){{if(b.dataset.tab===id)ok=true;}});if(!ok)id=tabs[0].dataset.tab;
+ tabs.forEach(function(b){{var on=b.dataset.tab===id;b.setAttribute("aria-selected",on?"true":"false");b.tabIndex=on?0:-1;}});
+ document.querySelectorAll("section[data-tab]").forEach(function(s){{s.hidden=s.dataset.tab!==id;}});
+ try{{sessionStorage.setItem(TK,id);}}catch(e){{}}
+ if(!keep&&history.replaceState)history.replaceState(null,"","#"+id);}}
+tabs.forEach(function(b,i){{b.addEventListener("click",function(){{show(b.dataset.tab);}});
+ b.addEventListener("keydown",function(ev){{var k=ev.key==="ArrowRight"?1:ev.key==="ArrowLeft"?-1:0;if(!k)return;var nb=tabs[(i+k+tabs.length)%tabs.length];show(nb.dataset.tab);nb.focus();}});}});
+var start=location.hash.slice(1);if(!start){{try{{start=sessionStorage.getItem(TK)||"";}}catch(e){{}}}}
+show(start,true);
+var vsel=document.getElementById("ver");
+function showVer(){{if(!vsel)return;document.querySelectorAll("[data-ver]").forEach(function(x){{x.hidden=x.dataset.ver!==vsel.value;}});}}
+if(vsel){{vsel.addEventListener("change",showVer);showVer();}}
 // keep the view still: the row at the top of the screen stays at the same spot through updates and reloads
 var K="pub:"+location.pathname,t0=Date.now();
 try{{history.scrollRestoration="manual";}}catch(e){{}}
-function marks(){{return document.querySelectorAll("main h1, main h2, main .sum, #tbl tr, #tbl2 tr, main p");}}
+function marks(){{return document.querySelectorAll("main h1, main h2, main h3, main .sum, main table tr, main p");}}
 function sig(el){{return el.tagName+":"+((el.cells&&el.cells[0]?el.cells[0]:el).textContent.trim().slice(0,80));}}
 function anchor(){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;var r=e[i].getBoundingClientRect();if(r.height&&r.bottom>0)return {{sig:g,k:seen[g],top:r.top}};}}return null;}}
 function find(a){{var e=marks(),seen={{}};for(var i=0;i<e.length;i++){{var g=sig(e[i]);seen[g]=(seen[g]||0)+1;if(g===a.sig&&seen[g]===a.k)return e[i];}}return null;}}
@@ -405,29 +459,27 @@ var stT;addEventListener("scroll",function(){{clearTimeout(stT);stT=setTimeout(s
 addEventListener("pagehide",save);
 var restoreSt=null;try{{if(!location.hash)restoreSt=JSON.parse(sessionStorage.getItem(K)||"null");}}catch(e){{}}
 if(restoreSt){{back(restoreSt);addEventListener("load",function(){{back(restoreSt);}});}}
+function bar(p,done){{var c=td();if(p!=null){{var b=document.createElement("div"),f=document.createElement("div");b.className="track"+(done?" done":"");
+ f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+p)))+"%";b.appendChild(f);c.appendChild(b);}}return c;}}
 function draw(d){{
  var st=(restoreSt&&Date.now()-t0<3000)?restoreSt:{{x:scrollX,y:scrollY,a:anchor()}};restoreSt=null;
  upd=d.updated_utc;
+ var pd=!!(d.v02&&d.v02.length&&d.v02.every(function(r){{return r.stage==="Done";}}));
+ if(pd!==PREP_DONE){{location.reload();return;}}  // data prep finished: the page moves it to "Other tasks"
  document.getElementById("rel").textContent=d.released+" / "+d.total;
  document.getElementById("busy").textContent=d.machines_busy+" / "+d.machines;
- var tb=document.getElementById("tbl"),head=tb.rows[0];
- while(tb.rows.length>1)tb.deleteRow(1);
- d.models.forEach(function(r){{
-  var rel=r.stage==="Released",tr=document.createElement("tr"),a=document.createElement("a"),c0=td();
-  a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);if(r.deprecated){{var sp=document.createElement("span");sp.className="mut";sp.textContent=" (deprecated)";c0.appendChild(sp);}}tr.appendChild(c0);tr.appendChild(td(r.release||"v0.1","mut"));
-  tr.appendChild(td(r.memory,"hide"));tr.appendChild(td(r.base,"hide"));tr.appendChild(td(r.params||"","hide mut"));tr.appendChild(td(r.stage,rel?"rel":""));
-  var pc=td();
-  if(r.progress!=null){{var tr2=document.createElement("div"),f=document.createElement("div");tr2.className="track"+(rel?" done":"");
-   f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";tr2.appendChild(f);pc.appendChild(tr2);}}
-  tr.appendChild(pc);tr.appendChild(td(r.time_left||(rel?"":"\u2014"),"mut"));tr.appendChild(td(r.eval||"","mut ev"));
-  head.parentNode.appendChild(tr);
- }});
+ TIERS.forEach(function(t){{var tb=document.getElementById("tbl1-"+t[0]);if(!tb)return;var head=tb.rows[0];
+  while(tb.rows.length>1)tb.deleteRow(1);
+  d.models.filter(function(r){{return r.memory===t[1];}}).forEach(function(r){{
+   var rel=r.stage==="Released",tr=document.createElement("tr"),a=document.createElement("a"),c0=td();
+   a.textContent=r.model;if(String(r.link).indexOf("https://")===0)a.href=r.link;c0.appendChild(a);if(r.deprecated){{var sp=document.createElement("span");sp.className="mut";sp.textContent=" (deprecated)";c0.appendChild(sp);}}tr.appendChild(c0);
+   tr.appendChild(td(r.base,"hide"));tr.appendChild(td(r.params||"","hide mut"));tr.appendChild(td(r.stage,rel?"rel":""));
+   tr.appendChild(bar(r.progress,rel));tr.appendChild(td(r.time_left||(rel?"":"—"),"mut"));tr.appendChild(td(r.eval||"","mut ev"));
+   head.parentNode.appendChild(tr);}});}});
  var t2=document.getElementById("tbl2");
  if(t2&&d.v02){{var h2=t2.rows[0];while(t2.rows.length>1)t2.deleteRow(1);
   d.v02.forEach(function(r){{var tr=document.createElement("tr"),dn=r.stage==="Done";tr.appendChild(td(r.step));tr.appendChild(td(r.stage,dn?"rel":""));
-   var pc=td();if(r.progress!=null){{var b=document.createElement("div"),f=document.createElement("div");b.className="track"+(dn?" done":"");
-    f.className="fill";f.style.width=Math.round(100*Math.min(1,Math.max(0,+r.progress)))+"%";b.appendChild(f);pc.appendChild(b);}}
-   tr.appendChild(pc);tr.appendChild(td(r.time_left||(dn?"":"\u2014"),"mut"));h2.parentNode.appendChild(tr);}});}}
+   tr.appendChild(bar(r.progress,dn));tr.appendChild(td(r.time_left||(dn?"":"—"),"mut"));h2.parentNode.appendChild(tr);}});}}
  tick();
  back(st);save();
 }}
@@ -452,29 +504,67 @@ tick();setInterval(tick,1000);load();setInterval(load,5000);
 
 def render(s):
     e = html.escape
-    rows = ""
-    for r in s["models"]:
-        rel = r["stage"] == "Released"
-        bar = "" if r["progress"] is None else (
-            f'<div class="track{" done" if rel else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
-        rows += (f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(deprecated)</span>" if r.get("deprecated") else ""}</td><td class=mut>{e(r.get("release", "v0.1"))}</td><td class=hide>{e(r["memory"])}</td>'
-                 f'<td class=hide>{e(r["base"])}</td><td class="hide mut">{e(r.get("params", ""))}</td><td{" class=rel" if rel else ""}>{e(r["stage"])}</td>'
-                 f'<td>{bar}</td><td class=mut>{e(r["time_left"] or ("—" if not rel else ""))}</td><td class="mut ev">{e(r["eval"])}</td></tr>\n')
-    v02rows = ""
-    for r in s.get("v02", []):
-        dn = r["stage"] == "Done"
-        bar = "" if r["progress"] is None else (
-            f'<div class="track{" done" if dn else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
-        v02rows += (f'<tr><td>{e(r["step"])}</td><td{" class=rel" if dn else ""}>{e(r["stage"])}</td><td>{bar}</td>'
-                    f'<td class=mut>{e(r["time_left"] or ("" if dn else "—"))}</td></tr>\n')
-    v02models = "".join(f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(long context)</span>" if r.get("long_context") else ""}</td>'
-                        f'<td class=hide>{e(r["memory"])}</td><td class=hide>{e(r["base"])}</td><td class="hide mut">{e(r.get("params", ""))}</td>'
-                        f'<td{" class=rel" if r["stage"] == "Released" else ""}>{e(r["stage"])}</td></tr>\n'
-                        for r in s.get("v02_models", []))
+    v02 = s.get("v02", [])
+    prep_done = bool(v02) and all(r["stage"] == "Done" for r in v02)
+
+    def bar(p, done):
+        return "" if p is None else (f'<div class="track{" done" if done else ""}"><div class=fill style="width:{100 * p:.0f}%"></div></div>')
+
+    steps = "".join(f'<tr><td>{e(r["step"])}</td><td{" class=rel" if r["stage"] == "Done" else ""}>{e(r["stage"])}</td>'
+                    f'<td>{bar(r["progress"], r["stage"] == "Done")}</td>'
+                    f'<td class=mut>{e(r["time_left"] or ("" if r["stage"] == "Done" else "—"))}</td></tr>\n' for r in v02)
+    # other tasks by version: only v0.2 has tracked tasks so far (v0.1's data work predates this page)
+    tasks_by_ver = {"v0.2": ('<div class=mut style="margin-bottom:8px">Public knowledge packs the models search, phishing and '
+                             'malware checks, coding, and log and radio-data analysis: the training data and checks for the v0.2 '
+                             'models. Device benchmarks are under each tier.</div>'
+                             f'<table id=tbl2><tr><th>Step</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>{steps}</table>')}
+    if prep_done:
+        prep_title = "Other tasks"
+        opts = "".join(f'<option value="{e(v)}"{" selected" if i == 0 else ""}>{e(v)}</option>'
+                       for i, v in enumerate(sorted(tasks_by_ver, reverse=True)))
+        prep_body = (f'<h2>Other tasks <label class=mut style="font-size:14px;font-weight:400;margin-left:8px">version '
+                     f'<select id=ver>{opts}</select></label></h2>'
+                     + "".join(f'<div data-ver="{e(v)}">{b}</div>' for v, b in tasks_by_ver.items()))
+    else:
+        prep_title = "Data preparation"
+        prep_body = '<h2>Delphyn v0.2 · data preparation</h2>' + tasks_by_ver["v0.2"]
+    prep = (f'<section data-tab=tasks role=tabpanel aria-label="{prep_title}">{prep_body}</section>')
+
+    panels, tabs = [], []
+    for tier, mem, who in TIERS:
+        v2 = [r for r in s.get("v02_models", []) if r["memory"] == mem]
+        v1 = [r for r in s["models"] if r["memory"] == mem]
+        v2rows = "".join(
+            f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(long context)</span>" if r.get("long_context") else ""}</td>'
+            f'<td class=hide>{e(r["base"])}</td><td class="hide mut">{e(r.get("params", ""))}</td>'
+            f'<td{" class=rel" if r["stage"] == "Released" else ""}>{e(r["stage"])}</td></tr>\n' for r in v2)
+        v1rows = "".join(
+            f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(deprecated)</span>" if r.get("deprecated") else ""}</td>'
+            f'<td class=hide>{e(r["base"])}</td><td class="hide mut">{e(r.get("params", ""))}</td>'
+            f'<td{" class=rel" if r["stage"] == "Released" else ""}>{e(r["stage"])}</td><td>{bar(r["progress"], r["stage"] == "Released")}</td>'
+            f'<td class=mut>{e(r["time_left"] or ("—" if r["stage"] != "Released" else ""))}</td><td class="mut ev">{e(r["eval"])}</td></tr>\n'
+            for r in v1)
+        rel2 = sum(r["stage"] == "Released" for r in v2)
+        body = (f'<h2>Delphyn {tier} · {e(who)}</h2>'
+                f'<h3 style="margin-top:10px">v0.2 models <span class=mut style="font-weight:400">({rel2} / {len(v2)} released)</span></h3>'
+                + (f'<table><tr><th>Model</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th></tr>{v2rows}</table>'
+                   if v2 else '<p class=mut>None planned.</p>')
+                + render_tier_bench(s.get("bench"), tier)
+                + '<h3>v0.1 models</h3>'
+                + (f'<table id="tbl1-{tier}"><tr><th>Model</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th>'
+                   f'<th>Progress</th><th>Time left</th><th>Evaluation</th></tr>{v1rows}</table>' if v1 else '<p class=mut>None in v0.1.</p>'))
+        panels.append(f'<section data-tab="{tier.lower()}" role=tabpanel aria-label="{tier}">{body}</section>')
+        tabs.append(f'<button role=tab data-tab="{tier.lower()}">{tier} <span class=mut>{mem}</span></button>')
+    ttab = f'<button role=tab data-tab=tasks>{prep_title}</button>'
+    if prep_done:  # data prep done: it moves to the end as "Other tasks"
+        tabs, panels = tabs + [ttab], panels + [prep]
+    else:
+        tabs, panels = [ttab] + tabs, [prep] + panels
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],
-                       busy=s["machines_busy"], machines=s["machines"], rows=rows, v02rows=v02rows,
-                       v02models=v02models, v02total=s.get("v02_total", 0), v02released=s.get("v02_released", 0),
-                       bench=render_bench(s.get("bench")))
+                       busy=s["machines_busy"], machines=s["machines"], v02total=s.get("v02_total", 0),
+                       v02released=s.get("v02_released", 0), tabs="".join(tabs), panels="\n".join(panels),
+                       prep_done="true" if prep_done else "false",
+                       tiers_js=json.dumps([[t, m] for t, m, _ in TIERS]))
 
 
 REPO = ROOT / "runs/public/repo"
