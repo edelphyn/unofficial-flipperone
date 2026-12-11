@@ -141,6 +141,7 @@ def clean(text):
     for a, b in (("\u2011", "-"), ("\u2010", "-"), ("\u2019", "'"), ("\u2018", "'"), ("\u201c", '"'), ("\u201d", '"'),
                  ("\u00a0", " "), ("\u202f", " ")):
         text = text.replace(a, b)
+    text = re.sub(r"\u3010(\d{1,2})\u2020[^\u3011]*\u3011", r"[\1]", text)  # gpt-oss's own citation style -> [n]
     return "\n".join(l.rstrip() for l in text.strip().splitlines())
 
 
@@ -158,8 +159,41 @@ def checks(ex, answer):
     return c, ok
 
 
+class Tiiny:
+    """The Tiiny box on the Mac's USB link (OpenAI-style API, token in ~/.tiiny_token): the same interface as
+    llm_server.Server. Its server serves one model at a time, loaded in the TiinyOS app."""
+    URL = "http://172.26.67.233/v1/chat/completions"
+
+    def __init__(self, model, effort="medium", slots=2):
+        self.model, self.cfg = model, {"slots": slots}
+        self.extra = {"reasoning_effort": effort, "chat_template_kwargs": {"reasoning_effort": effort}}
+        self.token = (Path.home() / ".tiiny_token").read_text().strip()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+    def chat(self, messages, max_tokens=2048, temperature=0.3, timeout=1800):
+        import time
+        import urllib.request
+        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature, **self.extra}
+        req = urllib.request.Request(self.URL, data=json.dumps(body).encode(), headers={
+            "Content-Type": "application/json", "Authorization": f"Bearer {self.token}"})
+        t0 = time.time()
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            j = json.load(r)
+        u = j.get("usage", {})
+        return (j["choices"][0]["message"].get("content") or "",
+                {"prompt_tokens": u.get("prompt_tokens"), "completion_tokens": u.get("completion_tokens"),
+                 "seconds": round(time.time() - t0, 2)})
+
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--tiiny", default="", help="model id on the Tiiny box (e.g. openai/gpt-oss-120b) instead of a local server")
+    ap.add_argument("--redo-failed", default="", help="answer file whose failed examples (ok false) are written again")
     ap.add_argument("--model", default="gpt-oss-120b-medium")
     ap.add_argument("--limit", type=int, default=0, help="only the first N examples (a test)")
     ap.add_argument("--port", type=int, default=8196)
@@ -168,7 +202,7 @@ def main():
     a = ap.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     sfx = f".s{a.shard.replace('/', 'of')}" if a.shard else ""
-    out = OUT_DIR / f"rag-{a.model}{sfx}.jsonl"
+    out = OUT_DIR / (f"rag-{a.model}{sfx}.jsonl" if not a.tiiny else f"rag-{a.model}-tiiny{sfx}.jsonl")
     qs = questions()
     jobs = [(q, False) for q in qs] + [(q, True) for q in qs
                                        if h("unans" + q["question"]) % 1000 < a.unanswerable_share * 1000]
@@ -184,6 +218,15 @@ def main():
         i = f"{'u' if un else 'a'}{h(q['pack'] + str(q['passage_id']) + q['question']):012x}"
         if i not in done:
             todo.append((i, q, un))
+    if a.redo_failed:  # only the examples whose latest answer in that file failed the cheap checks
+        last = {}
+        for r in map(json.loads, open(OUT_DIR / a.redo_failed)):
+            if "error" not in r:
+                last[r["id"]] = r["ok"]
+        failed = {i for i, ok in last.items() if not ok}
+        todo = [(i, q, un) for q, un in jobs
+                for i in [f"{'u' if un else 'a'}{h(q['pack'] + str(q['passage_id']) + q['question']):012x}"]
+                if i in failed and i not in done]
     if a.limit:
         todo = todo[: a.limit]
     print(f"{len(qs)} checked train questions -> {len(jobs)} examples ({sum(j[1] for j in jobs)} unanswerable); "
@@ -208,7 +251,8 @@ def main():
                 "checks": c, "ok": ok, "tokens": u.get("completion_tokens")}
 
     good = n = 0
-    with llm_server.Server(a.model, port=a.port, log=OUT_DIR / f"rag-{a.model}.server.log") as srv, open(out, "a") as f, \
+    backend = Tiiny(a.tiiny) if a.tiiny else llm_server.Server(a.model, port=a.port, log=OUT_DIR / f"rag-{a.model}.server.log")
+    with backend as srv, open(out, "a") as f, \
             ThreadPoolExecutor(srv.cfg["slots"]) as ex:
         futs = [ex.submit(one, *t) for t in todo]
         for fu in tqdm(as_completed(futs), total=len(futs), desc="rag", unit="ex", dynamic_ncols=True):

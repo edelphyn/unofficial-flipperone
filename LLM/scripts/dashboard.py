@@ -854,8 +854,27 @@ def cluster_html(mlabel):
               f'Plan updated {e(st.get("updated", ""))} by {e(mlabel.get(st.get("leader"), st.get("leader") or "?"))}.</p>')
 
 
+def releases_card():
+    """Both releases at a glance: v0.1's released count and the v0.2 line-up (scripts/public_status.py)."""
+    try:
+        import public_status as PS
+        st = PS.build()
+    except Exception as ex:  # noqa: BLE001
+        return card("Releases", f'<p class="muted">not available: {e(str(ex)[:120])}</p>')
+    v2 = st.get("v02_models", [])
+    tiers = {}
+    for r in v2:
+        tiers.setdefault(r["memory"], []).append(r["model"].replace("Delphyn ", ""))
+    lines = "".join(f'<tr><td>{e(m)}</td><td>{e(", ".join(ms))}</td></tr>' for m, ms in tiers.items())
+    return card("Releases",
+                f'<p><b>v0.1:</b> {st["released"]} / {st["total"]} models released. '
+                f'<b>v0.2:</b> {st.get("v02_total", 0)} models planned, {st.get("v02_released", 0)} released '
+                f'(new: Mini Indian = gpt-oss-20b). Trained smallest first.</p>'
+                f'<table><tr><th>memory</th><th>v0.2 models</th></tr>{lines}</table>')
+
+
 def render(s):
-    parts = []
+    parts = [releases_card()]
     # Jobs
     j = s["jobs"]
     if isinstance(j, list):

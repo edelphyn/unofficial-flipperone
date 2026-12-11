@@ -49,6 +49,26 @@ MODELS = [
     ("delphyn-ultra-pacific", "Ultra", "Pacific", "gpt-oss-120b", ["release-ultra-pacific"]),
     ("delphyn-ultra-indian", "Ultra", "Indian", "Mistral Small 4", ["release-ultra-indian"]),
 ]
+# Delphyn v0.2 (user, 2026-12-10): 16 models, the v0.1 line-up plus Delphyn Mini Indian (gpt-oss-20b), trained
+# smallest tier first (4 GB, 8 GB, 16 GB, then Ultra). Base models are confirmed before training; the jobs that
+# train and release each one are added here when they are queued (until then each model shows "Planned").
+V02_MODELS = [(repo, tier, variant, base, []) for repo, tier, variant, base, _ in MODELS if tier != "Ultra"] + [
+    ("delphyn-mini-indian", "Mini", "Indian", "gpt-oss-20b", []),
+] + [(repo, tier, variant, base, []) for repo, tier, variant, base, _ in MODELS if tier == "Ultra"]
+V02_ORDER = {"Nano": 0, "Micro": 1, "Mini": 2, "Ultra": 3}
+V02_MODELS.sort(key=lambda m: V02_ORDER[m[1]])  # stable: keeps the variant order inside a tier
+
+
+def v02_models(tasks, now):
+    rows = []
+    for repo, tier, variant, base, jobs in V02_MODELS:
+        st = next((c for c in (stage_of(j, tasks.get(j), now) for j in jobs) if c), None)
+        stage = st[0] if st else ("Released" if jobs else "Planned")
+        rows.append({"model": f"Delphyn {tier} {variant}", "memory": MEMORY[tier], "base": base, "stage": stage,
+                     "link": HF + repo})
+    return rows
+
+
 # base model -> (eval model key, queue job that evaluates it)
 EVALS = {"LFM2.5 1.2B": ("lfm25", "eval-lfm"), "LFM3 1.7B": ("lfm3", "eval-lfm"), "Gemma 4 E2B": ("gemma", "eval-gemma"),
          "Dory 1.0 4B": ("dory", "eval-dory"), "Gemma 4 E4B": ("e4b", "eval-e4b"), "Granite 4.2 8B": ("granite", "eval-granite"),
@@ -57,7 +77,7 @@ EVALS = {"LFM2.5 1.2B": ("lfm25", "eval-lfm"), "LFM3 1.7B": ("lfm3", "eval-lfm")
          "Laguna S 2.1": ("ultra", "release-ultra"), "gpt-oss-120b": ("ultra_pacific", "release-ultra-pacific"),
          "Mistral Small 4": ("ultra_indian", "release-ultra-indian")}
 MEMORY = {"Nano": "4 GB", "Micro": "8 GB", "Mini": "16 GB", "Ultra": "80 GB"}
-PHYSICAL = 4  # machines in the cluster (the Mac's VM and macOS count once)
+PHYSICAL = 5  # machines and accelerators: Z13, Spark, Framework, Mac Studio (its VM and macOS count once), Tiiny
 
 
 def about(hours):
@@ -88,7 +108,7 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
              ("Real command output from an isolated lab network (Linux and security tools)", ["v02-lab-commands"]),
              ("Generate and check the training data (teacher writes, another family checks)",
-              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag2-z13"]),
+              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13"]),
              ("16 GB tier: memory test of Delphyn Mini Indian (gpt-oss-20b) and Mini Antarctic with the RAG",
               ["v02-dl-gptoss20b", "v02-mem-16gb"])]
 
@@ -220,6 +240,9 @@ def build(tasks=None):
     status = {"release": "v0.1", "releases": sorted({r["release"] for r in rows}), "updated_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
               "released": done, "total": len(rows), "machines": PHYSICAL, "machines_busy": len(busy),
               "models": rows, "v02": v02_rows(tasks, now)}
+    status["v02_models"] = v02_models(tasks, now)
+    status["v02_total"] = len(status["v02_models"])
+    status["v02_released"] = sum(r["stage"] == "Released" for r in status["v02_models"])
     return status
 
 
@@ -241,13 +264,19 @@ th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut
 </style></head><body><main>
 <h1>Delphyn · training status</h1>
 <div class=mut>Computers on flying dolphins. Updated <span id=upd>{updated}</span>. <span id=live class=mut></span></div>
+<div class=sum><div><b id=busy>{busy} / {machines}</b><span class=mut>machines / accelerators working</span></div></div>
 <h2 style="font-size:19px;margin:22px 0 4px">Delphyn v0.2 · data preparation</h2>
 <div class=mut style="margin-bottom:8px">The next release: public knowledge packs the models search, phishing and malware checks, coding, and log and radio-data analysis.</div>
 <table id=tbl2><tr><th>Step</th><th>Stage</th><th>Progress</th><th>Time left</th></tr>
 {v02rows}</table>
+<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.2 · models</h2>
+<div class=sum><div><b>{v02total}</b><span class=mut>models planned</span></div>
+<div><b>{v02released} / {v02total}</b><span class=mut>released</span></div></div>
+<div class=mut style="margin:-10px 0 8px">Trained smallest first: 4 GB, then 8 GB, then 16 GB, then Ultra. Training starts when the data is ready; the base models are confirmed just before.</div>
+<table id=tbl3><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th></tr>
+{v02models}</table>
 <h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
-<div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div>
-<div><b id=busy>{busy} / {machines}</b><span class=mut>machines working</span></div></div>
+<div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div></div>
 <table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
 {rows}</table>
 <p class=mut style="margin-top:18px">Times left are estimates from the progress so far and move as the work goes on. This page updates itself every few seconds while the cluster's live feed is up. Each model links to its Hugging Face page. Release: the Delphyn release a model belongs to (v0.1 now; v0.2 models appear as they start). Evaluation: on held-out test requests, how often the fine-tune picks the right tool and the right shell command, next to the same base model before fine-tuning (both at the same 4-bit size).</p>
@@ -333,8 +362,13 @@ def render(s):
             f'<div class="track{" done" if dn else ""}"><div class=fill style="width:{100 * r["progress"]:.0f}%"></div></div>')
         v02rows += (f'<tr><td>{e(r["step"])}</td><td{" class=rel" if dn else ""}>{e(r["stage"])}</td><td>{bar}</td>'
                     f'<td class=mut>{e(r["time_left"] or ("" if dn else "—"))}</td></tr>\n')
+    v02models = "".join(f'<tr><td><a href="{e(r["link"])}">{e(r["model"])}</a>{" <span class=mut>(new)</span>" if r["model"] == "Delphyn Mini Indian" else ""}</td>'
+                        f'<td class=hide>{e(r["memory"])}</td><td class=hide>{e(r["base"])}</td>'
+                        f'<td{" class=rel" if r["stage"] == "Released" else ""}>{e(r["stage"])}</td></tr>\n'
+                        for r in s.get("v02_models", []))
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],
-                       busy=s["machines_busy"], machines=s["machines"], rows=rows, v02rows=v02rows)
+                       busy=s["machines_busy"], machines=s["machines"], rows=rows, v02rows=v02rows,
+                       v02models=v02models, v02total=s.get("v02_total", 0), v02released=s.get("v02_released", 0))
 
 
 REPO = ROOT / "runs/public/repo"
@@ -360,7 +394,8 @@ def push(s):
     except (OSError, ValueError):
         pass
     age = time.time() - (REPO / "status.json").stat().st_mtime if (REPO / "status.json").exists() else 1e9
-    same = old.get("models") == s["models"] and old.get("machines_busy") == s["machines_busy"]
+    same = (old.get("models") == s["models"] and old.get("machines_busy") == s["machines_busy"]
+            and old.get("v02_models") == s.get("v02_models"))  # the v0.2 line-up and its links count too
     page_mark = REPO.parent / "page.sha"  # a new page design goes out right away
     page_sha = hashlib.sha256(PAGE.encode()).hexdigest()
     new_page = not page_mark.exists() or page_mark.read_text().strip() != page_sha
