@@ -98,6 +98,30 @@ Reply with JSON only:
   "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
 
 
+MODE["long_summary"] = "a long document: the reply covers the whole document and does what the user asked"
+
+LONG_PROMPT = """You check answers for an assistant's training set. The assistant runs on a handheld Debian 13 Linux \
+computer. The user attached a long document, split into numbered sections, and asked for something.
+
+{user}
+
+=== The answer to check ({mode}) ===
+{answer}
+=== end of answer ===
+
+First, list EVERY command, option/flag, file path, name and number in the answer, and every main claim. For each \
+one, find where it comes from: quote the exact text from section [n] of the document, or write "general". In a \
+summary, "general" is NOT ok: everything must come from the document. Check that the cited section numbers are right.
+
+Reply with JSON only:
+{{"items": [{{"text": "...", "source": "[n] 'quoted text'" or "general", "ok": true/false}}, ...],
+  "supported": true/false (every claim is really in the document, in the cited section),
+  "correct": true/false (nothing is wrong or misleading, and the main parts of the document are not left out),
+  "fits_mode": true/false ({mode}),
+  "style": 1-5 (5 = short sentences, active voice, numbered lists for steps; 1 = rambling or vague),
+  "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
+
+
 def lab_outputs():
     import gen_cmd_data as C  # noqa: PLC0415 (only for --data cmd)
     return {r["id"]: (C.unlab(r["cmd"]), C.unlab(r["output"])[:3500])
@@ -122,16 +146,18 @@ def main():
     ap.add_argument("--model", default="laguna-s-2.1")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--port", type=int, default=8197)
-    ap.add_argument("--data", default="rag", choices=["rag", "cmd"])
+    ap.add_argument("--data", default="rag", choices=["rag", "cmd", "longdoc"])
     ap.add_argument("--shard", default="")
     ap.add_argument("--reverse", action="store_true", help="work from the end (a second machine on the same shard)")
     a = ap.parse_args()
     rs = answers(a.data)
+    if a.data == "longdoc":  # the summaries; the document answers and logs were checked before (or have known facts)
+        rs = [r for r in rs if r["task"] == "long_summary"]
     lab = lab_outputs() if a.data == "cmd" else {}
     assert all(r["teacher"].split("-")[0] != a.model.split("-")[0] for r in rs), "checker must be another family"
     if a.shard:
         si, sn = map(int, a.shard.split("/"))
-        rs = [r for r in rs if int(r["id"].rsplit("-", 1)[-1] if a.data == "cmd" else r["id"][1:], 16) % sn == si]  # by id: stable while the answer file grows
+        rs = [r for r in rs if int(r["id"].rsplit("-", 1)[-1] if a.data != "rag" else r["id"][1:], 16) % sn == si]  # by id: stable while the answer file grows
     sfx = (f".s{a.shard.replace('/', 'of')}" if a.shard else "") + ("r" if a.reverse else "")
     out = TRAIN / f"check-{a.data}-{a.model}{sfx}.jsonl"
     done = set()  # every file of this checker counts (an answer checked in another shard or run is not redone)
@@ -147,7 +173,9 @@ def main():
 
     def one(r):
         user = r["messages"][1]["content"]
-        if a.data == "cmd":
+        if a.data == "longdoc":
+            prompt = LONG_PROMPT.format(user=user, mode=MODE[r["task"]], answer=r["messages"][2]["content"])
+        elif a.data == "cmd":
             cmd, output = lab[r["lab_id"]]
             prompt = CMD_PROMPT.format(cmd=cmd, output=output, user=user, mode=MODE[r["task"]],
                                        answer=r["messages"][2]["content"])
@@ -158,7 +186,7 @@ def main():
         return r, (j if isinstance(j, dict) else {"error": "no JSON in reply"})
 
     kept = n = 0
-    with llm_server.Server(a.model, port=a.port, log=TRAIN / f"check-{a.data}-{a.model}.server.log") as srv, \
+    with llm_server.Server(a.model + ("-long" if a.data == "longdoc" else ""), port=a.port, log=TRAIN / f"check-{a.data}-{a.model}.server.log") as srv, \
             open(out, "a") as f, ThreadPoolExecutor(srv.cfg["slots"]) as ex:
         futs = [ex.submit(one, r) for r in todo]
         for fu in tqdm(as_completed(futs), total=len(futs), desc="check", unit="ans", dynamic_ncols=True):

@@ -109,8 +109,11 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Real command output from an isolated lab network (Linux and security tools)", ["v02-lab-commands"]),
              ("Generate and check the training data (teacher writes, another family checks)",
               ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2"]),
-             ("16 GB tier: memory test of Delphyn Mini Indian (gpt-oss-20b) and Mini Antarctic with the RAG",
-              ["v02-dl-gptoss20b", "v02-mem-16gb"])]
+             ("16 GB tier: memory test of gpt-oss-20b and Inkling 2 Mini with the RAG",
+              ["v02-dl-gptoss20b", "v02-mem-16gb"]),
+             ("Long-context memory test of the Indian picks (4 GB, 8 GB, 16 GB)", ["v02-mem-indian"]),
+             ("Long-document data for the Indian models (whole documents and long logs, 8K-100K tokens)",
+              ["v02-longdoc-logs-spark", "v02-longdoc-summary-spark", "v02-check-longdoc-z13"])]
 
 
 def prog_of(p):

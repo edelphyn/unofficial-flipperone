@@ -7,7 +7,7 @@ and its generation speed on this CPU (not the RK3576's: only the memory is repre
 The 16 GB tier leaves ~13 GB for the model process (OS + services ~0.5-1 GB, RAG ~0.7 GB, headroom ~1 GB).
 Output: data/v02/mem/<model>.json; prints a table and "done mem".
 
-Usage: envs/train/bin/python scripts/v02/mem_probe.py --gguf PATH --name NAME [--ctx 16384,32768,65536]
+Usage: envs/train/bin/python scripts/v02/mem_probe.py --gguf PATH --name NAME [--ctx 16384,32768,65536] [--budget 13]
 """
 import argparse
 import json
@@ -73,7 +73,7 @@ def run(gguf, ctx, kv, port):
         return {"ctx": ctx, "kv": kv, "peak_gb": round(hwm_kb(p.pid) * 1024 / 1e9, 2),
                 "prompt_tokens": j.get("usage", {}).get("prompt_tokens"),
                 "gen_tok_s_this_cpu": round(tm.get("predicted_per_second") or 0, 1),
-                "fits_13gb": hwm_kb(p.pid) * 1024 / 1e9 <= BUDGET_GB}
+                "fits_budget": hwm_kb(p.pid) * 1024 / 1e9 <= BUDGET_GB}
     finally:
         p.terminate()
         try:
@@ -87,9 +87,12 @@ def main():
     ap.add_argument("--gguf", required=True)
     ap.add_argument("--name", required=True)
     ap.add_argument("--ctx", default="16384,32768,65536")
+    ap.add_argument("--budget", type=float, default=13.0, help="GB for the model process: 13 (16 GB), 5.3 (8 GB), 2.1 (4 GB)")
     ap.add_argument("--kv", default="q8_0,f16")
     ap.add_argument("--port", type=int, default=8193)
     a = ap.parse_args()
+    global BUDGET_GB
+    BUDGET_GB = a.budget
     OUT.mkdir(parents=True, exist_ok=True)
     res = []
     for kv in a.kv.split(","):
