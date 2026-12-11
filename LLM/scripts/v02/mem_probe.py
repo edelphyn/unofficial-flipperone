@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Delphyn v0.2: peak memory of a model as the Flipper One would run it (CPU only, weights fully in RAM).
 
-Starts the CPU-only llama-server (--no-mmap, -ngl 0, one slot) at each context size, sends one long prompt
+Starts the CPU-only llama-server (--load-mode none: no mmap, -ngl 0, one slot) at each context size, sends one long prompt
 (a full reference block plus a log chunk, ~8K tokens) and records the server's peak resident memory (VmHWM)
 and its generation speed on this CPU (not the RK3576's: only the memory is representative).
 The 16 GB tier leaves ~13 GB for the model process (OS + services ~0.5-1 GB, RAG ~0.7 GB, headroom ~1 GB).
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -31,7 +32,7 @@ def prompt():
     rows = db.execute("SELECT title, text FROM passages WHERE length(text) > 1500 LIMIT 6").fetchall()
     ref = "<reference>\n" + "\n\n".join(f"[{i + 1}] {t}\n{x[:1800]}" for i, (t, x) in enumerate(rows)) + "\n</reference>"
     log = "\n".join(f"Dec 10 10:{i // 60:02d}:{i % 60:02d} flipper sshd[{4000 + i}]: Failed password for invalid user "
-                    f"admin{i % 7} from 203.0.113.{i % 250} port {40000 + i} ssh2" for i in range(450))
+                    f"admin{i % 7} from 203.0.113.{i % 250} port {40000 + i} ssh2" for i in range(200))
     return f"{ref}\n\nHere is part of my auth log:\n{log}\n\nWhat is going on, and what should I do?"
 
 
@@ -44,7 +45,7 @@ def hwm_kb(pid):
 
 def run(gguf, ctx, kv, port):
     cmd = [str(SERVER), "-m", gguf, "--host", "127.0.0.1", "--port", str(port), "-c", str(ctx), "-np", "1",
-           "-ngl", "0", "--no-mmap", "-t", "8", "--jinja", "--no-webui", "-fa", "on", "-ctk", kv, "-ctv", kv]
+           "-ngl", "0", "--load-mode", "none", "-t", "8", "--jinja", "--no-webui", "-fa", "on", "-ctk", kv, "-ctv", kv]
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     err = []
     threading.Thread(target=lambda: err.extend(p.stderr), daemon=True).start()
@@ -63,8 +64,11 @@ def run(gguf, ctx, kv, port):
         body = {"messages": [{"role": "user", "content": prompt()}], "max_tokens": 300, "temperature": 0}
         req = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions", data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=3600) as r:
-            j = json.load(r)
+        try:
+            with urllib.request.urlopen(req, timeout=3600) as r:
+                j = json.load(r)
+        except urllib.error.HTTPError as ex:
+            return {"ctx": ctx, "kv": kv, "error": f"HTTP {ex.code}: {ex.read()[:300]!r}"}
         tm = j.get("timings", {})
         return {"ctx": ctx, "kv": kv, "peak_gb": round(hwm_kb(p.pid) * 1024 / 1e9, 2),
                 "prompt_tokens": j.get("usage", {}).get("prompt_tokens"),
@@ -95,6 +99,8 @@ def main():
             res.append(r)
     (OUT / f"{a.name}.json").write_text(json.dumps({"model": a.name, "gguf": Path(a.gguf).name, "budget_gb": BUDGET_GB,
                                                      "runs": res}, indent=1))
+    if not any("peak_gb" in r for r in res):  # nothing measured: fail, so the job is not marked done
+        sys.exit("no run produced a measurement")
     print("done mem", flush=True)
 
 

@@ -80,18 +80,21 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--port", type=int, default=8197)
     ap.add_argument("--shard", default="")
+    ap.add_argument("--reverse", action="store_true", help="work from the end (a second machine on the same shard)")
     a = ap.parse_args()
     rs = answers()
     assert all(r["teacher"].split("-")[0] != a.model.split("-")[0] for r in rs), "checker must be another family"
     if a.shard:
         si, sn = map(int, a.shard.split("/"))
         rs = [r for r in rs if int(r["id"][1:], 16) % sn == si]  # by id: stable while the answer file grows
-    sfx = f".s{a.shard.replace('/', 'of')}" if a.shard else ""
+    sfx = (f".s{a.shard.replace('/', 'of')}" if a.shard else "") + ("r" if a.reverse else "")
     out = TRAIN / f"check-rag-{a.model}{sfx}.jsonl"
     done = set()  # every file of this checker counts (an answer checked in another shard or run is not redone)
     for g in TRAIN.glob(f"check-rag-{a.model}*.jsonl"):
         done |= {r["id"] for r in map(json.loads, open(g)) if "error" not in r}
     todo = [r for r in rs if r["id"] not in done]
+    if a.reverse:
+        todo.reverse()
     if a.limit:
         todo = todo[: a.limit]
     print(f"{len(rs)} answers; {len(done)} checked; {len(todo)} to check with {a.model}", flush=True)

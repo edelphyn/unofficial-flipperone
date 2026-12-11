@@ -34,8 +34,8 @@ MODELS = {
                        "extra": {}, "slots": 8, "ctx": 16384},
     # 16 GB tier student candidates at the size they would ship (user, 2026-12-10: test gpt-oss-20b vs Inkling 2 Mini)
     "gpt-oss-20b": {"label": "gpt-oss-20b (OpenAI, Apache-2.0), MXFP4 (as released), reasoning effort low",
-                    "gguf": {"laptop": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-mxfp4.gguf",
-                             "z13": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-mxfp4.gguf"},
+                    "gguf": {"laptop": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-MXFP4.gguf",
+                             "z13": "flipper-one-llm/models/gpt-oss-20b-gguf/gpt-oss-20b-MXFP4.gguf"},
                     "extra": {"chat_template_kwargs": {"reasoning_effort": "low"}}, "slots": 8, "ctx": 16384},
     "inkling-2-mini-iq3": {"label": "Inkling 2 Mini 26B (Thinking Machines, Apache-2.0), UD-IQ3_XXS (the 16 GB tier size)",
                            "gguf": {"laptop": "flipper-one-llm/models/inkling-2-mini-gguf/Inkling-2-Mini-UD-IQ3_XXS.gguf",
