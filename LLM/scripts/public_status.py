@@ -117,7 +117,7 @@ def params_of(base):
 
 
 MEMORY = {"Nano": "4 GB", "Micro": "8 GB", "Mini": "16 GB", "Ultra": "80 GB"}
-PHYSICAL = 5  # machines and accelerators: Z13, Spark, Framework, Mac Studio (its VM and macOS count once), Tiiny
+PHYSICAL = 6  # machines and accelerators: Z13, Spark, Framework, Mac Studio (its VM and macOS count once), Tiiny, Raspberry Pi 4
 
 
 def about(hours):
@@ -148,7 +148,7 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Security database (malware hashes, IOCs)", ["v02-secdb"]),
              ("Real command output from an isolated lab network (Linux and security tools)", ["v02-lab-commands"]),
              ("Generate and check the training data (teacher writes, another family checks)",
-              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2", "v02-qcheck2-z13a"]),
+              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2", "v02-qcheck2-z13a", "v02-qcheck2-z13b"]),
              ("16 GB tier: memory test of gpt-oss-20b and Inkling 2 Mini with the RAG",
               ["v02-dl-gptoss20b", "v02-mem-16gb"]),
              ("Long-context memory test of the Indian picks (4 GB, 8 GB, 16 GB)", ["v02-mem-indian", "v02-mem-indian2", "v02-mem-indian3"]),
@@ -289,7 +289,66 @@ def build(tasks=None):
     status["v02_models"] = v02_models(tasks, now)
     status["v02_total"] = len(status["v02_models"])
     status["v02_released"] = sum(r["stage"] == "Released" for r in status["v02_models"])
+    status["bench"] = bench_summary()
     return status
+
+
+def bench_summary():
+    """The Raspberry Pi 4 benchmark with its RK3576 estimate (scripts/pibench/report.py), or None."""
+    try:
+        sys.path.insert(0, str(ROOT / "scripts/pibench"))
+        import report
+        return report.summary()
+    except Exception:  # noqa: BLE001  (the page must render without it)
+        return None
+
+
+def render_bench(b):
+    """Device benchmarks: measured on a Raspberry Pi 4 under a Flipper One-like load, estimated for the RK3576."""
+    if not b:
+        return ""
+    e = html.escape
+    n = lambda x: "—" if x is None else f"{x:g}"  # noqa: E731
+    def trs(rs, budget, traffic=False):
+        return "".join(tr(r, budget, traffic) for r in rs)
+
+    def tr(r, budget, traffic):
+        if r.get("oom"):
+            fit = "did not fit (out of memory)"
+        elif r.get("error") and r.get("pi_tg") is None:
+            fit = "did not run"
+        elif r.get("peak_gb") is None:
+            fit = "did not fit" if r.get("error") else "—"
+        else:
+            fit = (f'{r["peak_gb"]:g} GB' + ("" if r.get("fits") or not budget else " (over)")
+                   + (" (swapped)" if r.get("swapped") else ""))
+        rk_tg = "—" if not r.get("rk_tg") else f'{r["rk_tg"][0]:g}–{r["rk_tg"][1]:g}'
+        return (f'<tr><td>{e(r["model"])}<div class=mut>{e(r["detail"])}</div></td><td>{e(fit)}</td>'
+                 f'<td>{n(r["pi_pp"])}</td><td>{n(r["pi_tg"])}</td><td class=hide>{n(r["pi_ttft"])}{" s" if r.get("pi_ttft") is not None else ""}</td>'
+                 f'<td><b>{n(r["rk_pp"])}</b></td><td><b>{e(rk_tg)}</b></td><td class=hide><b>{n(r["rk_ttft"])}{" s" if r.get("rk_ttft") is not None else ""}</b></td>'
+                + (f'<td class="hide mut">{n(r.get("pi_pp_traffic"))} / {n(r.get("pi_tg_traffic"))}</td>' if traffic else "")
+                + '</tr>\n')
+    rows = trs(b["rows"], True, traffic=True)
+    head = ('<tr><th>Model</th><th>{ram}</th><th>Pi 4 prompt t/s</th><th>Pi 4 tokens/s</th><th class=hide>Pi 4 first answer</th>'
+            '<th>Flipper One prompt t/s (est.)</th><th>Flipper One tokens/s (est.)</th><th class=hide>Flipper One first answer (est.)</th>{extra}</tr>')
+    micro = ""
+    if b.get("micro_rows"):
+        micro = ('<h3 style="font-size:16px;margin:22px 0 4px">8 GB models that also run on the 4 GB Pi · speed only</h3>'
+                 '<div class=mut style="margin-bottom:8px">Run on the idle Pi with all its memory (no Flipper load): the 8 GB Flipper One '
+                 'has more memory than this Pi, so only the speeds carry over. Gemma 4 E4B runs memory-mapped, as the app '
+                 'runs it: its large per-layer embedding tables stay on storage and only the rows each word needs are read. '
+                 'Not run: Micro Pacific '
+                 '(Granite 4.2 8B, 5.35 GB) does not fit in the Pi\'s 3.8 GB.</div>'
+                 f'<table id=tblb2>{head.format(ram="Peak RAM", extra="")}{trs(b["micro_rows"], False)}</table>')
+    return f'''<h2 style="font-size:19px;margin:34px 0 4px">Delphyn v0.2 · device benchmarks</h2>
+<div class=mut style="margin-bottom:8px">Part of the v0.2 release: how fast the models run on Flipper One-class hardware. Measured with the released v0.1 model files; re-run as v0.2 models are released.</div>
+<h3 style="font-size:16px;margin:14px 0 4px">4 GB models under a Flipper One load</h3>
+<div class=mut style="margin-bottom:8px">Measured on a {e(b.get("board") or "Raspberry Pi 4")} ({b["arm_mhz"]} MHz, 4 GB) standing in for a 4 GB Flipper One: the same Cortex-A72 CPU cores, run as the Delphyn app runs the models (llama.cpp on 4 threads, 8K context), with the Flipper One's load on top: live packet capture (tshark) of the Wi-Fi traffic, and the memory held to the 4 GB tier's 2.1 GB model budget. Heavy network traffic is a separate test (last column): on the Pi 4, Wi-Fi traffic costs CPU time of its own. Flipper One (RK3576) columns are <b>estimates</b> from these measurements, not measurements.</div>
+<table id=tblb>{head.format(ram="Peak RAM (budget 2.1 GB)", extra="<th class=hide>Pi 4 with 16 Mbit/s Wi-Fi traffic (prompt / tokens per s)</th>")}
+{rows}</table>
+{micro}
+<p class=mut style="margin-top:8px">Prompt t/s: reading speed (llama-bench pp512); tokens/s: writing speed (tg128); first answer: time until the first word of a real app request (system prompt and all 25 tool definitions, about {next((r["prompt_tokens"] for r in b["rows"] if r.get("prompt_tokens")), "3,000")} tokens; follow-up questions reuse the cached prompt and start much sooner). Estimates: prompt speed × {b["pp_factor"]:g} (same cores, 2.2 GHz instead of {b["arm_mhz"]} MHz); tokens/s × {b["tg_factor"][0]:g}–{b["tg_factor"][1]:g} (writing is limited by memory speed: both chips have a 32-bit memory bus, the Pi 4 with LPDDR4-3200, the Flipper One with LPDDR5 of an unpublished speed grade). Measured {e(b.get("updated") or "")}.</p>
+'''
 
 
 PAGE = """<!doctype html><html lang=en><head><meta charset=utf-8>
@@ -321,7 +380,7 @@ th{{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut
 <div class=mut style="margin:-10px 0 8px">Trained smallest first: 4 GB, then 8 GB, then 16 GB, then Ultra. Each tier has one long-context option, named Indian: it gets extra training on whole documents and long logs, and ships with the longest context that fits the device's memory. Training starts when the data is ready; the base models are confirmed just before.</div>
 <table id=tbl3><tr><th>Model</th><th class=hide>Memory</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th></tr>
 {v02models}</table>
-<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
+{bench}<h2 style="font-size:19px;margin:34px 0 0">Delphyn v0.1 · models</h2>
 <div class=sum><div><b id=rel>{released} / {total}</b><span class=mut>models released</span></div></div>
 <table id=tbl><tr><th>Model</th><th>Release</th><th class=hide>Memory</th><th class=hide>Based on</th><th class=hide>Active parameters</th><th>Stage</th><th>Progress</th><th>Time left</th><th>Evaluation</th></tr>
 {rows}</table>
@@ -414,7 +473,8 @@ def render(s):
                         for r in s.get("v02_models", []))
     return PAGE.format(updated=e(s["updated_utc"]), released=s["released"], total=s["total"],
                        busy=s["machines_busy"], machines=s["machines"], rows=rows, v02rows=v02rows,
-                       v02models=v02models, v02total=s.get("v02_total", 0), v02released=s.get("v02_released", 0))
+                       v02models=v02models, v02total=s.get("v02_total", 0), v02released=s.get("v02_released", 0),
+                       bench=render_bench(s.get("bench")))
 
 
 REPO = ROOT / "runs/public/repo"
@@ -441,7 +501,7 @@ def push(s):
         pass
     age = time.time() - (REPO / "status.json").stat().st_mtime if (REPO / "status.json").exists() else 1e9
     same = (old.get("models") == s["models"] and old.get("machines_busy") == s["machines_busy"]
-            and old.get("v02_models") == s.get("v02_models"))  # the v0.2 line-up and its links count too
+            and old.get("v02_models") == s.get("v02_models") and old.get("bench") == s.get("bench"))  # the v0.2 line-up and its links count too
     page_mark = REPO.parent / "page.sha"  # a new page design goes out right away
     page_sha = hashlib.sha256(PAGE.encode()).hexdigest()
     new_page = not page_mark.exists() or page_mark.read_text().strip() != page_sha
