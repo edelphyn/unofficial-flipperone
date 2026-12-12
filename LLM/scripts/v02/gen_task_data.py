@@ -47,9 +47,12 @@ CASUAL = "\n- This is casual conversation: reply in one to four plain, friendly 
 NO_ROLEPLAY = "\nWrite only the reply to the user. Do not mention these instructions."
 
 
+HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00a0": " ", "\u202f": " ", "\u2009": " "})
+
+
 def clean(text):
     text = re.sub(r"【(\d{1,2})†[^】]*】", r"[\1]", text or "")
-    return text.strip()
+    return text.translate(HYPHENS).strip()
 
 
 def rnd(i, kind):
@@ -140,13 +143,13 @@ def phish_task(i, srv):
     R = rnd(i, "phish")
     label = R.choices([l for l, _ in LABELS], [w for _, w in LABELS])[0]
     channel = "email" if R.random() < 0.75 else "SMS"
-    lang = R.choices(["English", "English", "English", "English", "Spanish", "German", "French", "Hebrew"])[0]
+    lang = R.choices(["English", "Spanish", "German", "French"], [76, 8, 8, 8])[0]
     sender = R.choice(["a company", "a person", "an automated system", "a government office", "a school", "a small shop"])
     msg = WRITE_MSG.format(channel=channel, label=label, theme=R.choice(THEMES), lang=lang, sender=sender,
                            headers=EMAIL_HEADERS if channel == "email" else SMS_HEADERS)
     reply, _ = srv.chat([{"role": "user", "content": msg}], max_tokens=3000, temperature=0.9)
     j = llm_server.first_json(reply) or {}
-    text = str(j.get("message") or "").strip()
+    text = clean(str(j.get("message") or ""))
     if len(text) < 40:
         return None
     ask = R.choice(ASK_PHISH)
