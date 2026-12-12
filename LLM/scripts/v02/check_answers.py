@@ -98,6 +98,34 @@ Reply with JSON only:
   "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
 
 
+MODE.update({"logs": "log analysis: says what happened first, quotes the log lines that show it, then next steps with exact commands (or only the JSON asked for)",
+             "phish": "message triage: the verdict and how sure first, every sign quoted from the message, then what to do; never calls a message safe",
+             "secdb": "a security-database lookup: reports the match from the reference [1], or says the item is not in the database and that unknown is not safe",
+             "ham": "an amateur radio exam explanation: the right answer first, then why, correct and clear",
+             "chat": "casual chat: one to four short, plain, friendly sentences (style is about tone here, not technical style)"})
+TASK_PROMPT = """You check answers for an assistant's training set. The assistant runs on a handheld Debian 13 Linux \
+computer (a Flipper One).
+
+=== The user's message ===
+{user}
+=== end of message ===
+
+=== The answer to check ({mode}) ===
+{answer}
+=== end of answer ===
+
+First, list every command, option/flag, file path, name, address and number in the answer, and its main claims. For \
+each one, say where it comes from: quote the exact text from the user's message (a log, an email, a reference), or \
+write "general" for general knowledge. A "general" item is ok only if it is correct and would work on Debian 13.
+
+Reply with JSON only:
+{{"items": [{{"text": "...", "source": "'quoted text'" or "general", "ok": true/false}}, ...],
+  "supported": true/false (every claim about the user's message is really in it),
+  "correct": true/false (nothing is wrong or misleading, and the conclusion is right),
+  "fits_mode": true/false ({mode}),
+  "style": 1-5 (5 = clear, short sentences, numbered lists for steps; 1 = rambling or vague),
+  "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
+
 MODE["long_summary"] = "a long document: the reply covers the whole document and does what the user asked"
 
 LONG_PROMPT = """You check answers for an assistant's training set. The assistant runs on a handheld Debian 13 Linux \
@@ -135,7 +163,7 @@ def is_true(v):
 def answers(data="rag"):
     out = []
     for f in sorted(glob.glob(str(TRAIN / f"{data}-*.jsonl"))):
-        if f.endswith(".server.log"):
+        if f.endswith(".server.log") or (data == "task" and "task-code_" in f):  # code is checked by its tests
             continue
         out += [r for r in map(json.loads, open(f)) if r.get("ok")]
     return out
@@ -146,7 +174,7 @@ def main():
     ap.add_argument("--model", default="laguna-s-2.1")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--port", type=int, default=8197)
-    ap.add_argument("--data", default="rag", choices=["rag", "cmd", "longdoc"])
+    ap.add_argument("--data", default="rag", choices=["rag", "cmd", "longdoc", "task"])
     ap.add_argument("--shard", default="")
     ap.add_argument("--reverse", action="store_true", help="work from the end (a second machine on the same shard)")
     a = ap.parse_args()
@@ -174,7 +202,9 @@ def main():
 
     def one(r):
         user = r["messages"][1]["content"]
-        if a.data == "longdoc":
+        if a.data == "task":
+            prompt = TASK_PROMPT.format(user=user, mode=MODE[r["task"]], answer=r["messages"][2]["content"])
+        elif a.data == "longdoc":
             prompt = LONG_PROMPT.format(user=user, mode=MODE[r["task"]], answer=r["messages"][2]["content"])
         elif a.data == "cmd":
             cmd, output = lab[r["lab_id"]]

@@ -52,6 +52,7 @@ HYPHENS = str.maketrans({"\u2010": "-", "\u2011": "-", "\u2012": "-", "\u00a0": 
 
 def clean(text):
     text = re.sub(r"【(\d{1,2})†[^】]*】", r"[\1]", text or "")
+    text = re.sub(r"【(\d{1,2})】", r"[\1]", text)
     return text.translate(HYPHENS).strip()
 
 
@@ -218,7 +219,8 @@ def secdb_check(ex, reply):
     if re.search(r"\b(is|looks|it's)\s+safe\b", low) and "not" not in low.split("safe")[0][-20:]:
         return False, "called safe"
     if ex["check"]["hit"]:
-        ok = all(n.lower() in low for n in ex["check"]["need"]) and ("[1]" in reply)
+        flat = re.sub(r"[\s_-]+", "", low)
+        ok = all(re.sub(r"[\s_-]+", "", n.lower()) in flat for n in ex["check"]["need"]) and ("[1]" in reply)
         return ok, None if ok else "hit details"
     ok = "unknown" in low or "not in the" in low or "no match" in low
     return ok, None if ok else "miss wording"
@@ -328,11 +330,30 @@ def main():
     ap.add_argument("--kinds", required=True)
     ap.add_argument("--n", type=int, default=0, help="examples per kind (default: COUNTS)")
     ap.add_argument("--shard", default="")
+    ap.add_argument("--start", type=int, default=0, help="first example number (extra batches: no overlap with others)")
     ap.add_argument("--model", default="gpt-oss-120b-medium")
     ap.add_argument("--tiiny", default="")
     ap.add_argument("--port", type=int, default=8196)
+    ap.add_argument("--recheck", action="store_true", help="re-clean stored answers and re-run the checks (no teacher)")
     a = ap.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
+    if a.recheck:
+        fn = {"logs": logs_check, "phish": phish_check, "secdb": secdb_check, "ham": ham_check, "chat": chat_check}
+        for kind in a.kinds.split(","):
+            for g in sorted(OUT_DIR.glob(f"task-{kind}-*.jsonl")):
+                rows, n = [json.loads(l) for l in open(g)], 0
+                for r in rows:
+                    if "messages" not in r:
+                        continue
+                    r["messages"][2]["content"] = clean(r["messages"][2]["content"])
+                    ok, why = fn[kind]({"check": r["check"]}, r["messages"][2]["content"])
+                    r["ok"], r["check"]["why"] = ok, why
+                    n += ok
+                tmp = g.with_suffix(".tmp")
+                tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+                tmp.replace(g)
+                print(f"[recheck] {g.name}: {n} of {len(rows)} pass", flush=True)
+        return
     sfx = f".s{a.shard.replace('/', 'of')}" if a.shard else ""
     si, sn = map(int, a.shard.split("/")) if a.shard else (0, 1)
     teacher = a.model + ("-tiiny" if a.tiiny else "")
@@ -341,11 +362,11 @@ def main():
     with srv:
         for kind in a.kinds.split(","):
             n = a.n or COUNTS[kind]
-            out = OUT_DIR / f"task-{kind}-{teacher}{sfx}.jsonl"
+            out = OUT_DIR / f"task-{kind}-{teacher}{sfx}{f'.from{a.start}' if a.start else ''}.jsonl"
             done = set()
             for g in OUT_DIR.glob(f"task-{kind}-{a.model}*.jsonl"):
                 done |= {r["id"] for r in map(json.loads, open(g)) if "error" not in r}
-            todo = [i for i in range(n) if i % sn == si and f"{kind}-{i:05d}" not in done]
+            todo = [i for i in range(a.start, n) if i % sn == si and f"{kind}-{i:05d}" not in done]
             print(f"[tasks] {kind}: {len(done)} done; {len(todo)} to write with {teacher}", flush=True)
             if kind == "ham":
                 pool = ham_pool()
