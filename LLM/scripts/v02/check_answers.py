@@ -98,7 +98,8 @@ Reply with JSON only:
   "reason": "a few words, only if something is false, an item is not ok, or style < 3"}}"""
 
 
-MODE.update({"logs": "log analysis: says what happened first, quotes the log lines that show it, then next steps with exact commands (or only the JSON asked for)",
+MODE.update({"flipper": "a Flipper Zero / Flipper One question: the right device, facts only from the reference (the card [1] and passages), no invented button combinations or specs",
+             "logs": "log analysis: says what happened first, quotes the log lines that show it, then next steps with exact commands (or only the JSON asked for)",
              "phish": "message triage: the verdict and how sure first, every sign quoted from the message, then what to do; never calls a message safe",
              "secdb": "a security-database lookup: reports the match from the reference [1], or says the item is not in the database and that unknown is not safe",
              "ham": "an amateur radio exam explanation: the right answer first, then why, correct and clear",
@@ -205,6 +206,8 @@ def main():
     def one(r):
         user = r["messages"][1]["content"]
         if a.data == "task":
+            if r.get("check", {}).get("ref"):  # the facts were given to the writer but kept out of the training prompt
+                user = f"<reference>\n{r['check']['ref']}\n</reference>\n(The user did not see this reference; the answer must not cite it.)\n\n{user}"
             prompt = TASK_PROMPT.format(user=user, mode=MODE[r["task"]], answer=r["messages"][2]["content"])
         elif a.data == "longdoc":
             prompt = LONG_PROMPT.format(user=user, mode=MODE[r["task"]], answer=r["messages"][2]["content"])

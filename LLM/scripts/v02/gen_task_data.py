@@ -41,7 +41,7 @@ from gen_rag_answers import SYSTEM, TEACHER_RULES, Tiiny  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 V01 = Path.home() / "flipper-one-llm"
 OUT_DIR = ROOT / "data/v02/train"
-COUNTS = {"logs": 1500, "phish": 2000, "secdb": 600, "ham": 1300, "chat": 800,
+COUNTS = {"flipper": 1800, "logs": 1500, "phish": 2000, "secdb": 600, "ham": 1300, "chat": 800,
           "code_python": 900, "code_rust": 500, "code_c": 500}
 CASUAL = "\n- This is casual conversation: reply in one to four plain, friendly sentences. No lists, no headings."
 NO_ROLEPLAY = "\nWrite only the reply to the user. Do not mention these instructions."
@@ -226,6 +226,134 @@ def secdb_check(ex, reply):
     return ok, None if ok else "miss wording"
 
 
+# --- Flipper Zero / Flipper One basics (v0.1 feedback: "how do I reboot my Flipper" got an Amazon Echo answer) ---
+# Every answer is written from a reference: FLIPPER_CARD (only facts stated in the licensed packs: the Flipper Zero
+# firmware docs, GPL-3.0, and the Flipper One MCU firmware docs, MIT) plus the closest pack passages. 40% of the
+# examples keep the reference out of the training prompt, so the facts are also learned without retrieval.
+PACKS = ROOT / "data/v02/packs"
+FLIPPER_CARD = """Flipper devices (summary of the Flipper Zero firmware docs and the Flipper One MCU firmware docs)
+- Flipper Zero: a pocket-sized multi-tool from Flipper Devices for Sub-GHz radio, NFC, 125 kHz RFID, infrared, iButton (Dallas 1-Wire contact keys, saved as .ibtn files) and GPIO. It has an STM32WB55 microcontroller with Bluetooth and a microSD card slot. Its firmware is open source (GPL-3.0). On a computer, the qFlipper app connects to it over USB.
+- Flipper One: a handheld Linux computer from Flipper Devices that runs Debian 13. It has two processors: the Linux CPU, and a low-power Raspberry Pi RP2350 microcontroller (MCU) that runs the display, buttons, touchpad, LEDs, battery and power.
+- They are two different devices. Neither one is a phone, a smart speaker or an Amazon or Google product.
+- Flipper Zero hardware reset (restart): press LEFT and BACK and hold for a couple of seconds, then release them. To enter firmware update (DFU) mode: hold LEFT and BACK, release BACK, then release LEFT when the blue LED and the DFU screen show.
+- Flipper One restart: it is a Linux computer, so restart it from Linux with `sudo reboot` (or `sudo systemctl reboot`) and shut it down with `sudo poweroff`. The MCU firmware can also restart on its own; LED brightness, backlight level and backlight timeout survive an MCU restart. Button combinations for the Flipper One are in the official guide at docs.flipper.net/one."""
+CARD_TERMS = {"flipperzero-fw": ["STM32WB55", "iButton", "Dallas", ".ibtn", "qFlipper", "LEFT", "BACK"], "flipperone-mcu": ["RP2350", "touchpad"]}
+# (device, question, search words, words the answer must contain)
+FLIPPER_SEEDS = [
+    ("zero", "What is a Flipper Zero?", "Flipper Zero", ["flipper zero"]),
+    ("zero", "What can a Flipper Zero do?", "sub ghz NFC infrared", ["nfc"]),
+    ("one", "What is a Flipper One?", "Flipper One MCU Linux", ["linux"]),
+    ("one", "What are you running on?", "Flipper One MCU Linux", ["flipper one"]),
+    ("both", "What's the difference between a Flipper Zero and a Flipper One?", "Flipper One MCU", ["zero", "one"]),
+    ("both", "Is the Flipper One just a newer Flipper Zero?", "Flipper One MCU", ["linux"]),
+    ("one", "What does the MCU in the Flipper One do?", "MCU display buttons LEDs", ["rp2350"]),
+    ("zero", "Which chip is in a Flipper Zero?", "STM32WB55", ["stm32wb55"]),
+    ("zero", "How do I reboot my Flipper Zero?", "hardware reset LEFT BACK", ["left", "back"]),
+    ("zero", "My Flipper Zero is frozen and the buttons do nothing. What do I do?", "hardware reset LEFT BACK", ["left", "back"]),
+    ("zero", "My Flipper Zero won't turn on.", "hardware power reset BACK", ["back"]),
+    ("zero", "How do I put my Flipper Zero into DFU mode?", "DFU boot LEFT", ["dfu"]),
+    ("zero", "A firmware update failed and my Flipper Zero is stuck. How do I recover it?", "DFU recovery update", ["dfu"]),
+    ("zero", "How do I update the firmware on my Flipper Zero?", "firmware update qFlipper", ["update"]),
+    ("zero", "My computer doesn't see my Flipper Zero over USB.", "qFlipper USB", ["usb"]),
+    ("zero", "My Flipper Zero says there's a problem with the SD card.", "microSD card storage", ["sd"]),
+    ("zero", "How do I read logs from my Flipper Zero?", "logs CLI", ["log"]),
+    ("zero", "How do I open the Flipper Zero command line?", "CLI serial", ["cli"]),
+    ("zero", "Can I write my own app for the Flipper Zero?", "ufbt application", ["ufbt"]),
+    ("zero", "What file does the Flipper Zero save a Sub-GHz capture in?", "sub file format", [".sub"]),
+    ("zero", "What is iButton on the Flipper Zero?", "iButton", ["ibutton"]),
+    ("one", "How do I reboot my Flipper One?", "systemctl reboot poweroff", ["reboot"]),
+    ("one", "How do I reboot my Flipper?", "systemctl reboot poweroff", ["reboot"]),
+    ("one", "My Flipper is acting weird. Should I restart it?", "systemctl reboot poweroff", ["reboot"]),
+    ("one", "How do I shut down my Flipper One?", "systemctl poweroff shutdown", ["poweroff"]),
+    ("one", "The screen on my Flipper One froze but I can still SSH in. What now?", "MCU restart display", ["reboot"]),
+    ("one", "My Flipper One's LEDs went back to default colours after a while. Why?", "MCU restart settings LED", ["mcu"]),
+    ("one", "How do I update the MCU firmware on my Flipper One?", "firmware update from Linux slot", ["firmware"]),
+    ("one", "How do I see why my Flipper One crashed last time?", "journalctl logs boot", ["journalctl"]),
+    ("one", "My Flipper One is running slow. How do I check what's using the CPU?", "top processes", ["top"]),
+    ("one", "My Flipper One says the disk is full. How do I find what's taking space?", "du df disk", ["df"]),
+    ("one", "How do I install a program on my Flipper One?", "apt install package", ["apt"]),
+    ("one", "How do I check the battery on my Flipper One?", "battery", ["battery"]),
+    ("one", "Can my Flipper One run Flipper Zero apps?", "Flipper One MCU Linux", ["linux"]),
+    ("one", "Is my Flipper an Alexa?", "Flipper One MCU Linux", ["flipper"]),
+    ("one", "Turn it off and back on again?", "systemctl reboot poweroff", ["reboot"]),
+]
+ASK_STYLE = ["a short, casual message with no capital letters", "a worried beginner, two sentences", "a terse expert, one line",
+             "a polite question", "a message with a small typo", "the question as written"]
+
+
+def flipper_ref(db, seed, R):
+    """The card as [1], then up to 3 pack passages that match the seed's search words."""
+    dev, _, words, _ = seed
+    srcs = {"zero": ("flipperzero-fw",), "one": ("flipperone-mcu", "tldr", "man", "debian"), "both": ("flipperone-mcu", "flipperzero-fw")}[dev]
+    q = " OR ".join(w for w in re.findall(r"[A-Za-z0-9]+", words) if len(w) > 1)
+    rows = db.execute("SELECT p.title, p.text, p.source FROM passages p JOIN passages_fts f ON f.rowid = p.rowid "
+                      "WHERE passages_fts MATCH ? ORDER BY bm25(passages_fts) LIMIT 40", (q,)).fetchall()
+    rank = lambda r: next((k for k, s in enumerate(srcs) if r[2].startswith(s)), 99)  # noqa: E731 (Flipper docs, tldr first)
+    rows = sorted((r for r in rows if rank(r) < 99), key=rank)[:3]
+    parts = [f"[1] {FLIPPER_CARD}"] + [f"[{k}] {t}\n{x[:1200]}" for k, (t, x, _) in enumerate(rows, 2)]
+    return "\n\n".join(parts)
+
+
+def flipper_task(i, srv, db):
+    R = rnd(i, "flipper")
+    seed = FLIPPER_SEEDS[i % len(FLIPPER_SEEDS)]
+    style = R.choice(ASK_STYLE)
+    q = seed[1]
+    if style != "the question as written":
+        r, _ = srv.chat([{"role": "user", "content": f"Rewrite this question as {style}, keeping its meaning and the "
+                          f"device name as written (or 'my Flipper' if it says that). Reply with the question only.\n\n{q}"}],
+                        max_tokens=1500, temperature=0.9)
+        r = clean(r).strip().strip('"')
+        if r and len(r) < 300:
+            q = r
+    ref = flipper_ref(db, seed, R)
+    hidden = R.random() < 0.4
+    vague = re.search(r"\bmy flipper\b(?!\s*(zero|one))", q, re.I)
+    rules = (("\n- The user wrote \"my Flipper\" without saying which: you run on a Flipper One, so answer for the "
+              "Flipper One, then add one sentence for the Flipper Zero in case they mean that one.") if vague else
+             "\n- Answer only about the device the user asks about.")
+    rules += ("\n- Describe each feature only as the reference does; add no frequencies, protocols or numbers it lacks."
+             "\n- Use only the facts in the reference. Never guess button combinations, hardware or specifications "
+             "that the reference does not give; point to docs.flipper.net instead.")
+    if hidden:  # the facts are taught, not cited: the training prompt has no reference
+        user = q
+        rules += ("\n- Facts to use (the user cannot see them; do not cite [n] and do not mention a reference):\n" + ref)
+    else:
+        user = f"<reference>\n{ref}\n</reference>\n\n{q}"
+    return {"system": SYSTEM, "user": user, "teacher_rules": TEACHER_RULES + rules,
+            "check": {"seed": seed[1], "need": seed[3], "hidden": hidden, **({"ref": ref} if hidden else {})},
+            "max_tokens": 3000}
+
+
+NOT_FLIPPER = re.compile(r"\b(alexa|amazon|echo dot|smart speaker|google home|homepod|siri)\b", re.I)
+
+
+def flipper_check(ex, reply):
+    low = (reply or "").lower()
+    m = NOT_FLIPPER.search(reply or "")
+    if m and not re.search(r"(not|neither|isn't|is not)[^.]{0,40}" + re.escape(m.group(0).lower()), low):
+        return False, "wrong device"
+    if "flipper" not in low:
+        return False, "no device name"
+    if not all(n in low for n in ex["check"]["need"]):
+        return False, "missing fact"
+    if ex["check"]["hidden"]:
+        ok = "reference" not in low
+        return ok, None if ok else "cites hidden reference"
+    ok = bool(re.search(r"\[\d\]", reply))
+    return ok, None if ok else "no citation"
+
+
+def check_flipper_card():
+    """FLIPPER_CARD may state only what the packs say: its key terms must be in the licensed sources."""
+    db = sqlite3.connect(f"file:{PACKS / 'core.db'}?mode=ro", uri=True, check_same_thread=False)
+    for src, terms in CARD_TERMS.items():
+        for t in terms:
+            n = db.execute("SELECT COUNT(*) FROM passages WHERE source = ? AND text LIKE ?", (src, f"%{t}%")).fetchone()[0]
+            assert n, f"card term {t!r} not in {src}"
+    return db
+
+
 # --- ham radio -----------------------------------------------------------------------------------------------
 def ham_pool():
     pools = {q["id"]: q for q in json.loads((ROOT / "data/v02/ref/ham/pools.json").read_text())}
@@ -338,7 +466,7 @@ def main():
     a = ap.parse_args()
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if a.recheck:
-        fn = {"logs": logs_check, "phish": phish_check, "secdb": secdb_check, "ham": ham_check, "chat": chat_check}
+        fn = {"flipper": flipper_check, "logs": logs_check, "phish": phish_check, "secdb": secdb_check, "ham": ham_check, "chat": chat_check}
         for kind in a.kinds.split(","):
             for g in sorted(OUT_DIR.glob(f"task-{kind}-*.jsonl")):
                 rows, n = [json.loads(l) for l in open(g)], 0
@@ -370,6 +498,8 @@ def main():
             print(f"[tasks] {kind}: {len(done)} done; {len(todo)} to write with {teacher}", flush=True)
             if kind == "ham":
                 pool = ham_pool()
+            if kind == "flipper":
+                fdb = check_flipper_card()
             if kind == "secdb":
                 db = sqlite3.connect(f"file:{SECDB}?mode=ro", uri=True, check_same_thread=False)
             lock = threading.Lock()
@@ -378,7 +508,10 @@ def main():
             def one(i):
                 iid = f"{kind}-{i:05d}"
                 try:
-                    if kind == "logs":
+                    if kind == "flipper":
+                        with dblock:
+                            ex = flipper_task(i, srv, fdb)
+                    elif kind == "logs":
                         ex = logs_task(i)
                     elif kind == "phish":
                         ex = phish_task(i, srv)
@@ -400,9 +533,11 @@ def main():
                         reply, _ = srv.chat([{"role": "system", "content": ex["system"] + "\n" + ex["teacher_rules"] + NO_ROLEPLAY},
                                              {"role": "user", "content": ex["user"]}], max_tokens=ex["max_tokens"], temperature=0.4)
                         answer = clean(reply)
+                        if ex["check"].get("hidden"):
+                            answer = re.sub(r"\s?\[\d{1,2}\](\[\d{1,2}\])*", "", answer)
                         if not answer:
                             return {"id": iid, "error": "empty reply"}
-                        ok, why = {"logs": logs_check, "phish": phish_check, "secdb": secdb_check, "ham": ham_check,
+                        ok, why = {"flipper": flipper_check, "logs": logs_check, "phish": phish_check, "secdb": secdb_check, "ham": ham_check,
                                    "chat": chat_check}[kind](ex, answer)
                     return {"id": iid, "task": kind, "teacher": teacher,
                             "messages": [{"role": "system", "content": ex["system"]}, {"role": "user", "content": ex["user"]},

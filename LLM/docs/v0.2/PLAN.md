@@ -243,3 +243,22 @@ firmware and from the user's own notes.
 - The teacher comparison has a `style` task, so the teacher picked can write both registers. The data
   generators put the `STYLE.md` rules in their prompts; the checker (`score.style_metrics`) and the judge also
   rate the generated data.
+
+## Flipper basics in every model (user, 2026-12-12)
+
+v0.1 feedback: "how to reboot my Flipper" was answered as if the device were an Amazon Echo ("turn it off and back
+on again"). v0.2 adds a `flipper` task kind (`gen_task_data.py --kinds flipper`, 1,800 examples, in every tier's
+training mix): what a Flipper Zero and a Flipper One are, how they differ, and basic troubleshooting for each
+(restart, frozen device, DFU and firmware recovery, USB, SD card, MCU restarts, logs, disk, packages).
+
+- Every answer is written from a reference: a fact card that states only what the licensed packs say (Flipper Zero
+  firmware docs, GPL-3.0; Flipper One MCU firmware docs, MIT; the script asserts the card's key terms are in those
+  sources) plus the closest pack passages. The teacher may not guess button combinations or specs; Flipper One
+  button combos point to docs.flipper.net/one (not in the RAG: no license).
+- 40% of the examples keep the reference out of the training prompt, so the facts are learned without retrieval.
+- "My Flipper" means the Flipper One (the device the assistant runs on), plus one sentence for the Zero.
+- Rejected automatically: answers naming Alexa, Amazon, Echo, smart speakers or other assistants, answers missing
+  the key fact (e.g. LEFT + BACK for a Zero reset), and cited/hidden reference mix-ups. Then Laguna S 2.1 checks
+  them against the reference.
+- After training: `data/v02/eval/flipper_probes.jsonl` (10 probes in other wording, with must/never terms) runs on
+  every model.
