@@ -183,6 +183,8 @@ def main():
         rs = [r for r in rs if r["task"] == "long_summary"]
         rs = list({r["id"]: r for r in rs}.values())  # two machines may both have written one near their split
     lab = lab_outputs() if a.data == "cmd" else {}
+    if a.data == "task":  # several teachers write task data: each answer is checked only by another family
+        rs = [r for r in rs if r["teacher"].split("-")[0] != a.model.split("-")[0]]
     assert all(r["teacher"].split("-")[0] != a.model.split("-")[0] for r in rs), "checker must be another family"
     if a.shard:
         si, sn = map(int, a.shard.split("/"))
