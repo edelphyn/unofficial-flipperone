@@ -138,6 +138,17 @@ Antarctic (15 models); Dory stays as Micro Antarctic. The v0.1 release keeps its
 4. Load models memory-mapped (no `--mlock`/`--no-mmap`), so Gemma 4's per-layer embeddings stay on storage.
 5. Run llama.cpp with 4 threads pinned to the Cortex-A72 cores.
 
+**Flung 8B: tested, kept out (user, 2026-12-11).** Graded by gpt-oss-120b and Laguna like the other models, its
+answers are close to the large models' (teaching correct 4.93/5, grounded answers 4.58/5), but on a CPU it writes
+1.1-1.7 tokens/s even on long answers, 7-8x slower than Granite 4.2 8B (under 0.5 tokens/s estimated on a Flipper One).
+
+**Teacher comparison: three judges (user, 2026-12-11).** gpt-oss-120b, Laguna S 2.1 and Inkling 2 Small; Mistral
+Large 3 and Ergo were dropped (about 30 more hours on the Mac alone).
+
+**Nano Arctic fits (2026-12-11).** Working memory 1.77 GB under the 4 GB load (Pi 5, 16 KB pages: an upper bound);
+the other 3.4 GB of its peak is the memory-mapped model file (mostly Gemma's per-layer tables), which the kernel
+re-reads from storage as needed. Writing speed did not drop under the load.
+
 **Order (user, 2026-12-10): smallest to largest.** The 4 GB tier trains first, then the 8 GB tier, then the
 16 GB tier, then the Ultras (80 GB). The training jobs go into the cluster queue in that order, and a tier's jobs
 may only start once every job of the smaller tiers has started. That way a free machine never sits idle, and
