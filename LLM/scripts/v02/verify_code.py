@@ -18,24 +18,41 @@ TRAIN = Path(__file__).resolve().parents[2] / "data/v02/train"
 
 
 def run(r):
+    """The tests often load the solution by name (#include "x.c" / "x.h", from x import ..., mod x): the solution is
+    written under every such name, and the test file alone is then built; otherwise both go in one file."""
     c = r["check"]
-    sol = code_block(r["messages"][2]["content"], {c["lang"], {"python": "py", "rust": "rs", "c": "c"}[c["lang"]]})
-    tests = code_block(c["tests"], {c["lang"], {"python": "py", "rust": "rs", "c": "c"}[c["lang"]]}) or c["tests"]
-    if not sol:
-        return False, "no code block"
+    ext = {"python": "py", "rust": "rs", "c": "c"}[c["lang"]]
+    sol = code_block(r["messages"][2]["content"], {c["lang"], ext})
+    tests = code_block(c["tests"], {c["lang"], ext}) or c["tests"]
     if c["lang"] == "python":
+        names = set(re.findall(r"^\s*from\s+([A-Za-z_]\w*)\s+import", tests, re.M)) | \
+            set(re.findall(r"^\s*import\s+([A-Za-z_]\w*)", tests, re.M))
+        mods = {f"{n}.py": sol for n in names if n not in sys.stdlib_module_names and n not in ("pytest",)}
+        if mods:
+            return sandbox({**mods, "t.py": tests}, "python3 t.py", 120)
         return sandbox({"t.py": f"{sol}\n\n{tests}\n"}, "python3 t.py", 120)
     if c["lang"] == "rust":
         sol = re.sub(r"(?s)\nfn main\(\)\s*\{.*", "\n", sol)
+        mods = set(re.findall(r"^\s*mod\s+(\w+)\s*;", tests, re.M))
+        if mods:
+            return sandbox({**{f"{m}.rs": sol for m in mods}, "t.rs": f"#![allow(unused)]\n{tests}\n"},
+                           "rustc --edition 2021 -O -o t t.rs 2>&1 && ./t", 180)
+        tests = re.sub(r"^\s*use\s+(crate|super|self)::[^;]*;", "", tests, flags=re.M)
         return sandbox({"t.rs": f"#![allow(unused)]\n{sol}\n{tests}\n"}, "rustc --edition 2021 -O -o t t.rs 2>&1 && ./t", 180)
     sol = re.sub(r"(?s)\nint main\s*\(.*", "\n", sol)
-    return sandbox({"t.c": f"{sol}\n\n#include <assert.h>\n{tests}\n"}, "gcc -std=c99 -O1 -o t t.c -lm 2>&1 && ./t", 180)
+    incs = set(re.findall(r'#include\s+"([^"]+)"', tests))
+    cc = "gcc -std=gnu99 -O1 -o t t.c -lm 2>&1 && ./t"
+    if incs:
+        return sandbox({**{i: sol for i in incs}, "t.c": tests}, cc, 180)
+    return sandbox({"t.c": f"{sol}\n\n#include <assert.h>\n{tests}\n"}, cc, 180)
 
 
 def main():
     for f in sorted(TRAIN.glob("task-code_*.jsonl")):
         rows = [json.loads(l) for l in open(f)]
-        todo = [r for r in rows if "messages" in r and r.get("check", {}).get("verified") is None]
+        retest = "--retest-failed" in sys.argv  # after a harness fix: test the failures again
+        todo = [r for r in rows if "messages" in r and (r.get("check", {}).get("verified") is None
+                                                        or (retest and not r.get("ok")))]
         print(f"[verify] {f.name}: {len(todo)} to test", flush=True)
         with ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 2)) as ex:
             for r, (ok, log) in zip(todo, ex.map(run, todo)):
