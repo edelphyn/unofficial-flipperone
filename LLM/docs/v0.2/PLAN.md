@@ -201,6 +201,23 @@ redone with another teacher if the final comparison picks one.
    Ultra 80 GB), each on the fastest free machine.
 8. Evaluate each against its base on the held-out sets and the eval-only sets; then GGUF, cards, release.
 
+### End of v0.2: NPU and diffusion experiments (user, 2026-12-11)
+
+After the v0.2 models are trained and released. The MNT Pocket Reform (RK3588) may be used as the NPU test board
+(user: its NPU is close enough to the Flipper One's RK3576 to start testing).
+1. **Driver first.** The Reform runs MNT's mainline kernel: the NPU's device-tree nodes are disabled and no NPU
+   driver is built. rk-llama.cpp (github.com/Mojo24x7/rk-llama.cpp, MIT) needs Rockchip's vendor RKNPU driver;
+   the mainline driver (rocket) serves Mesa's TFLite delegate, not llama.cpp. Find a way that does not risk the
+   Reform's boot (ask the user before any kernel or device-tree change).
+2. **NPU llama.cpp test.** The 4 GB models as Q8_0 and Q4_0 (the NPU formats): first-answer time (prompt reading is
+   where the NPU helps), writing speed and answer quality (perplexity, a few app requests) against the CPU.
+3. **Diffusion test, no training.** Run a block-diffusion model's refinement passes on the NPU (Flung or similar,
+   test only). On the CPU these cost Flung 7-8x in speed; on the NPU they look like batched prompt reading.
+4. **Only if 3 is fast:** convert a 4B model whose license and training data meet the rules (for example Gemma 4
+   E4B or Granite) to block diffusion with continued training (days of Spark time per attempt; needs training
+   code and llama.cpp support of our own), then fine-tune it on the v0.2 data. Training a 4B model from scratch
+   is out of reach (over a year of Spark time).
+
 ## 6. Decisions (user, 2026-12-09)
 
 1. rkllm-granite: **stopped** (no Rockchip builds); rkllm-gemma cancelled too.

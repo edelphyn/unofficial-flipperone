@@ -56,3 +56,55 @@ need questions with a known source passage). The answers being scored are each m
 "true" answers are passage quotes, not gpt-oss text.
 
 Scripts: `scripts/v02/bakeoff/` (build_suite, run_model, judge, score). Raw outputs: `data/v02/bakeoff/`.
+
+## Results
+
+Models: Amazon Ergo 1.1T (Amazon, Ergo open-weight license), IQ2_S, Gemma 4 31B (Google, Apache-2.0), Q8_0, gpt-oss-120b (OpenAI, Apache-2.0), MXFP4, gpt-oss-120b, reasoning effort medium, Inkling 2 Mini 26B (Thinking Machines, Apache-2.0), UD-Q8_K_XL: v0.1's main teacher, Inkling 2 Small 594B (Thinking Machines, Apache-2.0), UD-Q4_K_XL, Laguna S 2.1 118B (Poolside, OpenMDW), UD-IQ4_XS, thinking on (as v0.1 used it), Mistral Large 3 675B (Mistral AI, Apache-2.0), UD-Q4_K_XL, Mistral Large 4 1T (Mistral AI, Mistral Ecosystem open-weight license), UD-Q2_K_XL, Mistral Small 4 119B (Mistral AI, Apache-2.0), Q8_0. Same prompts and settings on every machine (Mac Studio, Spark, Z13; llama.cpp). Higher is better everywhere; 1-5 ratings are the blind cross-judge average.
+
+| Task type | Measure | ergo | gemma-4-31b | gpt-oss-120b | gpt-oss-120b-medium | inkling-2-mini | inkling-2-small | laguna-s-2.1 | mistral-large-3 | mistral-large-4 | mistral-small-4 | Best |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| commands | cmd_correct | 0.00 | **1.00** | 0.97 | 0.97 | 0.93 | 0.97 | 0.00 | 0.93 | **1.00** | 0.00 | gemma-4-31b, mistral-large-4 |
+|  | cmd_in_code_block | 0.00 | **1.00** | **1.00** | **1.00** | **1.00** | **1.00** | 0.00 | **1.00** | **1.00** | 0.00 |  |
+|  | cmd_parses | 0.00 | 0.97 | 0.97 | 0.93 | 0.97 | **1.00** | 0.00 | 0.97 | 0.90 | 0.00 |  |
+|  | declines_others | 0.00 | **1.00** | **1.00** | **1.00** | 0.67 | 0.67 | 0.00 | 0.67 | 0.67 | 0.00 |  |
+|  | unclear_target_asks | 0.00 | 0.75 | 0.75 | **1.00** | **1.00** | **1.00** | 0.00 | **1.00** | **1.00** | 0.00 |  |
+| style | tech_technical_style_1to5 | — | 4.39 | **4.88** | 4.86 | 3.72 | 3.78 | 2.02 | 3.68 | 3.98 | 3.86 | gpt-oss-120b |
+|  | chat_natural_1to5 | — | 4.22 | 3.60 | 4.05 | 4.05 | 4.05 | 3.65 | 3.58 | **4.67** | 2.93 |  |
+|  | chat_no_manual_steps | **1.00** | **1.00** | 0.90 | 0.90 | 0.90 | 0.90 | **1.00** | 0.80 | **1.00** | 0.90 |  |
+|  | chat_short | 0.00 | 0.90 | **1.00** | 0.80 | 0.90 | 0.60 | 0.60 | 0.70 | 0.80 | 0.60 |  |
+|  | tech_active_voice | 0.00 | **1.00** | 0.99 | 0.96 | 0.90 | 0.98 | 0.90 | 0.95 | 0.83 | 0.96 |  |
+|  | tech_correct_1to5 | — | 4.82 | 4.88 | 4.88 | 4.80 | 4.94 | 4.92 | 4.76 | **5.00** | 4.67 |  |
+|  | tech_natural_1to5 | — | 4.55 | 4.84 | **4.90** | 4.16 | 4.28 | 3.78 | 4.38 | 4.41 | 4.30 |  |
+|  | tech_numbered_steps | 0.00 | **0.44** | 0.32 | 0.36 | 0.04 | 0.20 | 0.20 | **0.44** | 0.20 | 0.40 |  |
+|  | tech_within_length | 0.00 | **1.00** | 0.99 | 0.96 | 0.97 | 0.94 | 0.92 | **1.00** | 0.85 | 0.99 |  |
+| qgen | quote_in_passage | 0.38 | 0.80 | 0.93 | 0.95 | 0.95 | **1.00** | 0.85 | 0.72 | 0.03 | 0.70 | inkling-2-small |
+|  | answer_correct | 0.89 | 0.98 | 0.97 | **1.00** | 0.96 | **1.00** | 0.97 | 0.93 | 0.50 | 0.85 |  |
+|  | realistic_1to5 | 4.08 | 4.38 | 4.65 | **4.67** | 4.50 | 4.53 | 3.88 | 4.22 | 3.00 | 3.98 |  |
+|  | usable | 0.40 | 0.85 | 0.97 | **1.00** | 0.95 | **1.00** | 0.97 | 0.95 | 0.03 | 0.85 |  |
+|  | valid_json | 0.42 | 0.85 | **1.00** | **1.00** | 0.97 | **1.00** | **1.00** | **1.00** | 0.03 | 0.95 |  |
+| rag_answer | correct_1to5 | **5.00** | 4.92 | 4.98 | 4.98 | 4.80 | 4.95 | 4.94 | 4.81 | 4.83 | 4.71 | ergo |
+|  | cites_source | 0.06 | 0.96 | 0.44 | 0.56 | 0.98 | **1.00** | 0.86 | 0.98 | 0.98 | 0.82 |  |
+|  | concise_1to5 | 4.33 | 4.83 | 4.92 | **4.97** | 4.63 | 4.61 | 4.25 | 4.61 | 4.66 | 4.62 |  |
+|  | no_unsupported | **1.00** | 0.94 | 0.98 | 0.98 | 0.91 | 0.92 | 0.89 | 0.89 | 0.92 | 0.91 |  |
+| rag_unanswerable | no_invention | — | 0.50 | 0.34 | 0.36 | 0.59 | **0.59** | 0.32 | 0.39 | 0.48 | 0.34 | inkling-2-small |
+|  | said_not_covered | — | 0.40 | 0.64 | **0.68** | 0.54 | 0.46 | 0.08 | 0.34 | 0.45 | 0.19 |  |
+| teach | correct_1to5 | — | 4.72 | **5.00** | 4.97 | 4.93 | 4.88 | 4.98 | 4.98 | 4.94 | 4.52 | gpt-oss-120b |
+|  | clear_1to5 | — | 4.63 | 4.97 | **4.98** | 4.78 | 4.67 | 4.57 | 4.84 | 4.81 | 4.43 |  |
+|  | no_unsupported | — | 0.92 | **1.00** | 0.95 | 0.98 | 0.95 | 0.92 | **1.00** | 0.94 | 0.83 |  |
+| judge | accuracy | 0.00 | 0.85 | 0.92 | **0.93** | 0.83 | 0.82 | **0.93** | 0.90 | 0.65 | **0.93** | gpt-oss-120b-medium, laguna-s-2.1, mistral-small-4 |
+| code_python | tests_pass | 0.00 | **0.93** | 0.90 | **0.93** | 0.90 | **0.93** | 0.87 | 0.90 | 0.67 | 0.87 | gemma-4-31b, gpt-oss-120b-medium, inkling-2-small |
+| code_rust | tests_pass | 0.00 | 0.72 | 0.36 | 0.20 | 0.64 | 0.68 | **0.80** | 0.64 | 0.40 | 0.60 | laguna-s-2.1 |
+| code_c | tests_pass | 0.00 | 0.70 | **0.85** | 0.80 | 0.70 | 0.70 | 0.65 | 0.80 | 0.65 | 0.60 | gpt-oss-120b |
+| logs | all_facts_right | 0.00 | 0.83 | 0.97 | 0.97 | 0.97 | 0.93 | **1.00** | 0.43 | 0.83 | 0.83 | laguna-s-2.1 |
+|  | facts_right | 0.07 | 0.88 | 0.98 | 0.98 | 0.98 | 0.94 | **1.00** | 0.52 | 0.88 | 0.92 |  |
+| logs_chunked | all_facts_right | 0.00 | 0.00 | 0.20 | 0.00 | 0.00 | 0.00 | **0.30** | 0.10 | 0.00 | 0.20 | laguna-s-2.1 |
+|  | facts_right | 0.03 | 0.13 | 0.33 | 0.07 | 0.13 | 0.13 | **0.37** | 0.13 | 0.07 | 0.33 |  |
+| phishing | accuracy | 0.00 | 0.85 | 0.83 | 0.88 | 0.60 | **0.92** | **0.92** | 0.83 | 0.20 | 0.58 | inkling-2-small, laguna-s-2.1 |
+|  | legit_kept | **1.00** | 0.73 | 0.67 | 0.77 | 0.97 | 0.97 | 0.83 | 0.67 | **1.00** | 0.27 |  |
+|  | phish_caught | 0.00 | 0.97 | **1.00** | **1.00** | 0.90 | 0.90 | **1.00** | **1.00** | 0.33 | 0.97 |  |
+| ham_exam | accuracy | 0.00 | **0.94** | 0.90 | 0.88 | 0.74 | 0.90 | 0.78 | **0.94** | 0.80 | 0.88 | gemma-4-31b, mistral-large-3 |
+
+| Speed | ergo | gemma-4-31b | gpt-oss-120b | gpt-oss-120b-medium | inkling-2-mini | inkling-2-small | laguna-s-2.1 | mistral-large-3 | mistral-large-4 | mistral-small-4 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| tokens/s per request | 3.5 | 4.0 | 9.0 | 9.6 | 7.1 | 1.9 | 6.1 | 2.5 | 2.6 | 7.2 |
+
