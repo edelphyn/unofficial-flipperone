@@ -43,9 +43,19 @@ def fetch(name, url):
     # curl with retries and resume; the URL (it holds the key) goes in on stdin, so it never shows in a process list
     cfg = (f'url = "{url.format(key=urllib.parse.quote(key))}"\noutput = "{part}"\n'
            'retry = 3\ncontinue-at = -\nfail\nsilent\nshow-error\nmax-time = 7200\n'
-           'user-agent = "delphyn-secdb"\n')
+           'user-agent = "delphyn-secdb"\nhttp1.1\nspeed-limit = 1000\nspeed-time = 60\n')
     t0 = time.time()
     r = subprocess.run(["curl", "-K", "-"], input=cfg, text=True, capture_output=True)
+    # a transfer cut off mid-way (18 partial file, 28 stalled, 56 receive error, 92 HTTP/2 stream reset) is not a refusal:
+    # resume from the .part, one slow connection at a time (abuse.ch cuts each one after ~5 MB; 2026-12-12). An HTTP error (22, e.g. 429) still stops at the first attempt.
+    for k in range(400):
+        if r.returncode not in (18, 28, 56, 92):
+            break
+        if k % 10 == 0:
+            print(f"[secdb] {name}: {part.stat().st_size / 1e6:.0f} MB so far (connection {k + 1} cut off, "
+                  f"curl exit {r.returncode}); resuming", flush=True)
+        time.sleep(60)
+        r = subprocess.run(["curl", "-K", "-"], input=cfg, text=True, capture_output=True)
     if r.returncode:
         # no retry here on a refusal (e.g. 429: abuse.ch rate limit); the next scheduled build tries once again
         print(f"[secdb] {name}: download failed (curl exit {r.returncode}); building without it", flush=True)
