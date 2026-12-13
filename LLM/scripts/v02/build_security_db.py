@@ -42,7 +42,7 @@ def fetch(name, url):
     part = path.with_suffix(".part")
     # curl with retries and resume; the URL (it holds the key) goes in on stdin, so it never shows in a process list
     cfg = (f'url = "{url.format(key=urllib.parse.quote(key))}"\noutput = "{part}"\n'
-           'retry = 3\ncontinue-at = -\nfail\nsilent\nshow-error\nmax-time = 7200\n'
+           'continue-at = -\nfail\nsilent\nshow-error\nmax-time = 7200\n'
            'user-agent = "delphyn-secdb"\nhttp1.1\nspeed-limit = 1000\nspeed-time = 60\n')
     t0 = time.time()
     r = subprocess.run(["curl", "-K", "-"], input=cfg, text=True, capture_output=True)
@@ -54,7 +54,7 @@ def fetch(name, url):
         if k % 10 == 0:
             print(f"[secdb] {name}: {part.stat().st_size / 1e6:.0f} MB so far (connection {k + 1} cut off, "
                   f"curl exit {r.returncode}); resuming", flush=True)
-        time.sleep(60)
+        time.sleep(120)
         r = subprocess.run(["curl", "-K", "-"], input=cfg, text=True, capture_output=True)
     if r.returncode:
         # no retry here on a refusal (e.g. 429: abuse.ch rate limit); the next scheduled build tries once again
