@@ -170,7 +170,10 @@ def phish_check(ex, reply):
     v = {"fraud": "scam", "likely legitimate": "legitimate"}.get(v, v)
     if re.search(r"\b(is|looks|it's)\s+safe\b", reply, re.I):
         return False, "called safe"
-    return v == ex["check"]["label"], None if v == ex["check"]["label"] else f"verdict {v}"
+    lab = ex["check"]["label"]
+    bad = {"phishing", "scam", "malware"}  # the same outcome for the user (do not trust it, do not click): swaps are fine
+    ok = v == lab or (v in bad and lab in bad)
+    return ok, None if ok else f"verdict {v}"
 
 
 # --- security database lookups -------------------------------------------------------------------------------
