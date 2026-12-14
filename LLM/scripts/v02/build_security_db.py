@@ -113,7 +113,7 @@ def main():
             fetched[name] = time.strftime("%Y-%m-%d %H:%M", time.gmtime(p.stat().st_mtime))
     n = 0
     if MB_STORE.exists():
-        db.execute("ATTACH DATABASE ? AS mb", (f"file:{MB_STORE}?mode=ro",))
+        db.execute("ATTACH DATABASE ? AS mb", (str(MB_STORE),))
         db.execute("INSERT OR IGNORE INTO malware_hash SELECT * FROM mb.malware_hash")
         n = db.execute("SELECT COUNT(*) FROM malware_hash").fetchone()[0]
         fetched["malwarebazaar"] = time.strftime("%Y-%m-%d %H:%M", time.gmtime(MB_STORE.stat().st_mtime))
