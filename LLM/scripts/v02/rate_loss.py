@@ -13,14 +13,14 @@ In training, the loss applies only at the decision token (the phishing verdict w
 K outcome groups (malicious = phishing/scam/malware, spam, legitimate), renormalized over those groups' tokens; it
 is added to the normal cross-entropy: total = CE + lambda * rate_loss. The normal loss still trains every token.
 
-A training step holds only a few verdicts, so the per-batch rates are noisy and a class is often missing; the
-user's formula then pushes the wrong way (with no positives in the batch and alpha > 1, the gradient raises the
-false-positive rate). So, in RateLoss:
-  * e_c is estimated with the class's share of the whole dataset (prior), not the batch's count: a missing class
-    adds nothing, and the estimate is unbiased;
-  * the imbalance term's direction and size come from a running average of the rates (detached), times the
-    gradient of this batch's estimate: d|e_i - e_j|^a = a |de|^(a-1) sign(de) * d(e_i - e_j), with de from the
-    running average. alpha < 1 has an infinite slope at equal rates; |de| is floored at 1e-3.
+A training step holds only a few verdicts and a class is often missing; the user's formula then sees tpr = 0 for
+the missing class and pushes the wrong way (with no positives and alpha > 1 it raises the false-positive rate).
+So RateLoss keeps the user's exact form on every batch, and only fills in the missing classes:
+  * a class present in the batch: its exact error rate (as in the user's code), always in [0, 1];
+  * a class missing from the batch: its running-average error rate, as a constant (no gradient, no wrong push);
+  * the imbalance term is the real |e_i - e_j| ** alpha, never negative (the user's reason for the absolute
+    value); the gap is floored at 1e-4 so alpha < 1 has no infinite slope at equal rates.
+So the loss is always >= 0 (tested).
 """
 import torch
 
@@ -47,27 +47,23 @@ class RateLoss:
         self.ema = None
 
     def __call__(self, p, y):
-        """p: [N, K] probabilities at the decision tokens in this step, y: [N] labels. Returns a scalar."""
+        """p: [N, K] probabilities at the decision tokens in this step, y: [N] labels. Returns a scalar >= 0."""
         if p.numel() == 0:
             return p.sum() * 0
-        K, N = p.shape[1], p.shape[0]
-        prior = self.prior.to(p.device)
+        K = p.shape[1]
         onehot = torch.nn.functional.one_hot(y, K).float()
-        # unbiased estimate of each class's error rate: sum over its samples / (N * prior)
-        e = 1 - (onehot * p).sum(0) / (N * prior)
-        with torch.no_grad():  # running rates from the samples present (a missing class keeps its old value)
-            cnt = onehot.sum(0)
-            cur = torch.where(cnt > 0, 1 - (onehot * p).sum(0) / cnt.clamp(min=1), torch.full_like(cnt, float("nan")))
+        cnt = onehot.sum(0)
+        rate = 1 - (onehot * p).sum(0) / cnt.clamp(min=1)          # exact per-class error rate, in [0, 1]
+        with torch.no_grad():
             if self.ema is None:
-                self.ema = torch.nan_to_num(cur, nan=0.5)
+                self.ema = torch.where(cnt > 0, rate, torch.full_like(rate, 0.5)).detach()
             else:
-                self.ema = torch.where(torch.isnan(cur), self.ema, self.mom * self.ema + (1 - self.mom) * cur)
+                self.ema = torch.where(cnt > 0, self.mom * self.ema + (1 - self.mom) * rate, self.ema).detach()
+        e = torch.where(cnt > 0, rate, self.ema)                     # missing class: its running rate, constant
         pen = p.sum() * 0
         for i in range(K):
             for j in range(i + 1, K):
-                de = (self.ema[i] - self.ema[j]).detach()
-                slope = self.alpha * de.abs().clamp(min=1e-3) ** (self.alpha - 1) * torch.sign(de)
-                pen = pen + slope * (e[i] - e[j])  # gradient of |e_i - e_j|^alpha at the running rates
+                pen = pen + (e[i] - e[j]).abs().clamp(min=1e-4) ** self.alpha
         return e.sum() + pen
 
 
@@ -94,10 +90,15 @@ def _test():
     y = torch.tensor([0] * 120 + [1] * 60 + [2] * 20)    # imbalanced, like the verdicts
     rl = RateLoss([0.6, 0.3, 0.1], alpha=1.0)
     opt = torch.optim.SGD([logits], lr=5.0)
+    for alpha in (0.5, 1.0, 2.0):  # never negative, for any batch mix
+        r2 = RateLoss([0.6, 0.3, 0.1], alpha=alpha)
+        for _ in range(500):
+            idx = torch.randint(0, 200, (random.randint(1, 8),))
+            assert float(r2(torch.softmax(torch.randn(len(idx), 3) * 4, 1), y[idx])) >= 0
     for step in range(200):
         idx = torch.randint(0, 200, (8,))                  # small batches: classes often missing
         loss = rl(torch.softmax(logits[idx], 1), y[idx])
-        assert torch.isfinite(loss)
+        assert torch.isfinite(loss) and float(loss) >= 0, float(loss)
         opt.zero_grad()
         loss.backward()
         opt.step()
@@ -105,7 +106,7 @@ def _test():
         pr = torch.softmax(logits, 1)
         errs = [float(1 - pr[y == c, c].mean()) for c in range(3)]
     assert max(errs) < 0.5, errs
-    print("ok: two-class == Keras formula (alpha 0.5, 1, 2); alpha 1 == 2*max; small batches train; final per-class errors",
+    print("ok: two-class == Keras formula (alpha 0.5, 1, 2); alpha 1 == 2*max; never negative; small batches train; final per-class errors",
           [round(x, 3) for x in errs])
 
 
