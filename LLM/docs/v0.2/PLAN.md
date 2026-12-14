@@ -262,3 +262,31 @@ training mix): what a Flipper Zero and a Flipper One are, how they differ, and b
   them against the reference.
 - After training: `data/v02/eval/flipper_probes.jsonl` (10 probes in other wording, with must/never terms) runs on
   every model.
+
+## Training decisions (user, 2026-12-13)
+
+- **Wait for all the data**: training starts after the final generation round and its checks. Generation is spread
+  so every machine works until the end (the Tiiny no longer carries a long tail on its own).
+- **Both a full fine-tune and an adapter (LoRA) version of every non-Ultra model.** The user compares them by hand
+  (testers). The Ultras stay LoRA. Full fine-tunes: 4 GB and 8 GB tiers on the Spark/Z13 (128 GB each), the 16 GB
+  tier on the Mac Studio (512 GB, MLX; ~320-380 GB for a ~26B model with AdamW). Lower learning rate than LoRA,
+  to limit forgetting.
+- **Full fine-tunes on three machines, no Thunderbolt link (user, 2026-12-13):** every 4 GB and 8 GB model and Mini
+  Pacific / Atlantic (Gemma 4 E2B / E4B, ~60-95 GB) on the Spark or the Z13 alone; Mini Arctic, Antarctic and
+  Indian (21-26B, ~250-310 GB) on the Mac. A Spark-Z13 link was ruled out (USB4/Thunderbolt 40 Gb/s ~ 5 GB/s,
+  CUDA vs ROCm, and 256 GB is still short for the 21-26B models).
+- **Branches per type (user, 2026-12-13):** `v0.1.5.X-full` and `v0.1.5.X-lora` snapshot branches (the same X =
+  the same 2-hour mark), plus `full` and `lora` branches that always point at the newest of each; at the end
+  `v0.2-full` and `v0.2-lora`, and the version the testers prefer goes to `main`. Ultras: `-lora` only.
+  Retention per type: 12 full + 12 LoRA (small models), 5 + 5 (large), ~3.5 TB peak.
+- **Snapshots every 2 hours** as v0.1.5.X on branches of each model's Hugging Face repo (main stays on the last
+  release until v0.2): adapter + GGUF. Keep the newest 12 for small models, 5 for the large ones; the user's
+  budget is ~7 TB. Training saves a checkpoint and continues; conversion and upload run on another machine.
+  Full checkpoints (with optimizer state) are backed up to a second machine for resuming.
+- **One merged public dataset** on Hugging Face: all training examples (area, writer, checker, license and
+  attribution per example, split) plus the knowledge packs, after the privacy scan.
+- **Quantization for every model** (generalizes v0.1's quant_search.py, used for Inkling 2 Mini): an importance
+  matrix from held-out in-domain text, candidate quantizations under each tier's size budget, measured by KL
+  divergence and top-1 agreement against the unquantized fine-tune; the best under budget ships, and both the
+  full and the LoRA versions get the same treatment. Thunderbolt between the Spark and the Z13 was considered and
+  ruled out for training (different GPU stacks, CUDA and ROCm, can't share a training job efficiently).

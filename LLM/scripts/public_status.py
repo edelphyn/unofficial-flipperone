@@ -149,7 +149,9 @@ V02_STEPS = [("Download and license-check the sources", ["v02-fetch"]),
              ("Security database (malware hashes, IOCs)", ["v02-secdb-mb", "v02-secdb-mb2", "v02-secdb-mb3"]),
              ("Real command output from an isolated lab network (Linux and security tools)", ["v02-lab-commands"]),
              ("Generate and check the training data (teacher writes, another family checks)",
-              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-dedupe2-laptop", "v02-gen-rag2-spark", "v02-gen-rag2-tiiny", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2", "v02-qcheck2-z13a", "v02-qcheck2-z13b"]),
+              ["v02-gen", "v02-gen-rag-spark", "v02-check-rag-z13", "v02-check-rag-spark", "v02-check-rag-spark2", "v02-check-rag2-z13", "v02-redo-rag-tiiny", "v02-check-rag3-z13", "v02-dedupe2-laptop", "v02-gen-rag2-spark", "v02-gen-rag2-tiiny", "v02-gen-cmd-z13", "v02-cmd-push", "v02-check-cmd-spark", "v02-dl-gptoss120b-laptop", "v02-qgen2-laptop", "v02-qgen2-spark0", "v02-qgen2-spark1", "v02-qgen2-spark2", "v02-qcheck2-z13a", "v02-qcheck2-z13b",
+               # every later round (task data, its checks and code tests): a trailing * matches by prefix
+               "v02-tasks-*", "v02-check-tasks-*", "v02-check-flipper-*", "v02-check-final-*", "v02-verify-code-*"]),
              ("16 GB tier: memory test of gpt-oss-20b and Inkling 2 Mini with the RAG",
               ["v02-dl-gptoss20b", "v02-mem-16gb"]),
              ("Long-context memory test of the Indian picks (4 GB, 8 GB, 16 GB)", ["v02-mem-indian", "v02-mem-indian2", "v02-mem-indian3"]),
@@ -175,7 +177,8 @@ def prog_of(p):
 def v02_rows(tasks, now):
     rows = []
     for step, jobs in V02_STEPS:
-        ts = [tasks.get(j) for j in jobs]
+        ids = [k for j in jobs for k in ([i for i in tasks if i.startswith(j[:-1])] if j.endswith("*") else [j])]
+        ts = [tasks.get(j) for j in dict.fromkeys(ids)]
         if any(t and t["state"] != "cancelled" for t in ts):  # a job cancelled because another took over its work
             ts = [t for t in ts if not (t and t["state"] == "cancelled")]  # does not cancel the step
         cur = next((t for t in ts if t and t["state"] != "done"), None)
@@ -539,7 +542,9 @@ function draw(d){{
  var st=(restoreSt&&Date.now()-t0<3000)?restoreSt:{{x:scrollX,y:scrollY,a:anchor()}};restoreSt=null;
  upd=d.updated_utc;
  var pd=!!(d.v02&&d.v02.length&&d.v02.every(function(r){{return r.stage==="Done";}}));
- if(pd!==PREP_DONE){{location.reload();return;}}  // data prep finished: the page moves it to "Other tasks"
+ // data prep finished (or restarted): reload once so the page moves it; never again for the same state, even if
+ // the reloaded copy is still the old one (a stale copy used to reload on every update)
+ if(pd!==PREP_DONE){{var rk="pd-reload-"+pd;if(!sessionStorage.getItem(rk)){{sessionStorage.setItem(rk,"1");location.reload();return;}}}}
  document.getElementById("rel").textContent=d.released+" / "+d.total;
  document.getElementById("busy").textContent=d.machines_busy+" / "+d.machines;
  TIERS.forEach(function(t){{var tb=document.getElementById("tbl1-"+t[0]);if(!tb)return;var head=tb.rows[0];

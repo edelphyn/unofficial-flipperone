@@ -27,8 +27,9 @@ OUT = ROOT / "data/v02/secdb"
 RAW = OUT / "raw"
 KEY = Path.home() / ".config/abusech/auth_key"
 # since 2026-10-21 the exports carry the Auth-Key in the path ({key}); the URL is never printed or logged
-DUMPS = {"malwarebazaar": "https://mb-api.abuse.ch/v2/files/exports/{key}/full.csv.zip",
-         "urlhaus": "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/full.csv.zip",
+# MalwareBazaar is fetched only by secdb_trickle.py (slowly, within abuse.ch's limits); its hashes come from the store
+MB_STORE = OUT / "mb_hashes.db"
+DUMPS = {"urlhaus": "https://urlhaus-api.abuse.ch/v2/files/exports/{key}/full.csv.zip",
          "threatfox": "https://threatfox-api.abuse.ch/v2/files/exports/{key}/full.csv.zip"}
 csv.field_size_limit(10 ** 8)
 
@@ -111,13 +112,11 @@ def main():
         if p:
             fetched[name] = time.strftime("%Y-%m-%d %H:%M", time.gmtime(p.stat().st_mtime))
     n = 0
-    for r in (rows(RAW / "malwarebazaar.zip") if "malwarebazaar" in fetched else []):
-        if not clean(r.get("sha256_hash")):
-            continue
-        db.execute("INSERT OR IGNORE INTO malware_hash VALUES (?,?,?,?,?,?,?)",
-                   (r["sha256_hash"].lower(), clean(r.get("md5_hash")), clean(r.get("sha1_hash")), clean(r.get("signature")),
-                    clean(r.get("file_type_guess")), clean(r.get("first_seen_utc")), clean(r.get("tags"))))
-        n += 1
+    if MB_STORE.exists():
+        db.execute("ATTACH DATABASE ? AS mb", (f"file:{MB_STORE}?mode=ro",))
+        db.execute("INSERT OR IGNORE INTO malware_hash SELECT * FROM mb.malware_hash")
+        n = db.execute("SELECT COUNT(*) FROM malware_hash").fetchone()[0]
+        fetched["malwarebazaar"] = time.strftime("%Y-%m-%d %H:%M", time.gmtime(MB_STORE.stat().st_mtime))
     db.execute("INSERT INTO meta VALUES ('MalwareBazaar',?,?,'CC0')", (fetched.get("malwarebazaar"), n))
     print(f"[secdb] MalwareBazaar: {n} hashes", flush=True)
     n = 0
