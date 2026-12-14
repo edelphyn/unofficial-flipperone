@@ -81,6 +81,31 @@ MODELS = {
              "gguf": {"mac": "flipper-one-llm/models/ergo-gguf/Ergo-IQ2_S-00001-of-00009.gguf"},
              "extra": {}, "slots": 8, "ctx": 16384},
 }
+# untouched base models for eval_v02.py (the per-skill comparison: base vs LoRA vs full fine-tune), 4-bit like the
+# shipped models; GGUFs made by scripts/v02/base_gguf.sh into data/v02/base-gguf/ (same path on every machine)
+def _base(label, f, extra=None, slots=4, ctx=16384, runtime=None):
+    d = {"label": label + " (untouched base)", "gguf": {k: "flipper-one-v02/data/v02/base-gguf/" + f for k in ("laptop", "mac", "z13", "spark")},
+         "extra": extra or {}, "slots": slots, "ctx": ctx}
+    if runtime:
+        d["runtime"] = runtime
+    return d
+
+
+MODELS.update({
+    "base-lfm25": _base("LFM2.5 1.2B, Q4_K_M", "lfm25-Q4_K_M.gguf"),
+    "base-lfm3": _base("LFM3 1.7B, Q4_K_M", "lfm3-Q4_K_M.gguf", {"chat_template_kwargs": {"enable_thinking": False}}),
+    "base-gemma-e2b": _base("Gemma 4 E2B, Q4_K_M", "gemma-e2b-Q4_K_M.gguf"),
+    "base-gemma-e4b": _base("Gemma 4 E4B, Q4_K_M", "gemma-e4b-Q4_K_M.gguf"),
+    "base-granite": _base("Granite 4.2 8B, Q4_K_M", "granite-Q4_K_M.gguf", {"chat_template_kwargs": {"enable_thinking": False}}),
+    "base-dory": _base("Dory 1.0 4B, Q4_K_M", "dory-Q4_K_M.gguf", {"chat_template_kwargs": {"enable_thinking": False}},
+                       runtime="dory"),
+    "base-gpt-oss-20b": _base("gpt-oss-20b, MXFP4", "gpt-oss-20b-MXFP4.gguf", {"chat_template_kwargs": {"reasoning_effort": "low"}}),
+    "base-inkling-2-mini": _base("Inkling 2 Mini 26B, UD-IQ3_XXS (the 16 GB size)", "Inkling-2-Mini-UD-IQ3_XXS.gguf",
+                                 {"chat_template_kwargs": {"reasoning_effort": "none"}}),
+    "base-gemma26": _base("Gemma 4 26B A4B, UD-IQ3_XXS (the 16 GB size)", "gemma-4-26B-A4B-it-UD-IQ3_XXS.gguf"),
+})
+DORY_SERVER = {"laptop": "flipper-one-llm/tools/llama.cpp-dory/build-cuda/bin/llama-server",
+               "z13": "flipper-one-llm/tools/llama.cpp-dory/build-vulkan/bin/llama-server"}
 SERVER = {"mac": "flipper-one-v02/tools/llama.cpp/build-metal/bin/llama-server",
           "spark": "flipper-one-llm/tools/llama.cpp/build-cuda/bin/llama-server",
           "z13": "flipper-one-llm/tools/llama.cpp/build-vulkan/bin/llama-server",
@@ -128,6 +153,8 @@ class Server:
         if k in AUTO_FIT:
             i = cmd.index("-ngl")
             del cmd[i:i + 2]
+        if c.get("runtime") == "dory":  # Dory's looped layers need their own llama.cpp build
+            cmd[0] = str(HOME / DORY_SERVER[k])
         if c.get("runtime") == "flung":  # no slots or llama-server flags; -ngl defaults to "as many layers as fit"
             cmd = [str(HOME / FLUNG_SERVER[k]), "-m", str(HOME / c["gguf"][k]), "--host", "127.0.0.1",
                    "--port", str(self.port), "-c", str(c["ctx"])]
