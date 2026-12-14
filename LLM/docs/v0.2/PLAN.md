@@ -290,3 +290,18 @@ training mix): what a Flipper Zero and a Flipper One are, how they differ, and b
   divergence and top-1 agreement against the unquantized fine-tune; the best under budget ships, and both the
   full and the LoRA versions get the same treatment. Thunderbolt between the Spark and the Z13 was considered and
   ruled out for training (different GPU stacks, CUDA and ROCm, can't share a training job efficiently).
+- **Why full fine-tunes (user, 2026-12-13):** v0.2 asks for many features at once, and every one must be learned
+  accurately. Both versions are set up for that: the full fine-tune with a lower learning rate and some general
+  chat mixed in (against forgetting); the LoRA version with a higher rank on all linear layers (attention + MLP).
+  The assembler caps each area's share so small areas (Flipper basics, ham radio) are not drowned out. The
+  evaluation reports a score per area (held-out split of each area, Flipper probes, eval-only sets) for base,
+  LoRA and full versions of every model, next to the testers' comparison.
+- **Error-rate loss on the phishing verdict (user's loss, 2026-12-13; `scripts/v02/rate_loss.py`):** the user's
+  two-class loss `fnr + fpr + |fnr - fpr|^alpha`, generalized to K classes as `sum_c e_c + sum_{i<j} |e_i - e_j|^alpha`
+  (identical for K = 2; tested). Added to the normal loss only at the verdict token, over three outcomes
+  (malicious = phishing/scam/malware, spam, legitimate): `total = CE + lambda * rate_loss`. For small batches the
+  rates use the dataset's class shares and the imbalance term a running average (the plain batch formula pushes
+  the wrong way when a class is missing). Tested first like the full fine-tune: one 4 GB model with and without
+  it, compared per area (phishing accuracy, phishing called legitimate on the eval-only sets, everything else
+  unchanged); it goes into all models only if it wins. Needs the verdict words' first tokens to differ in each
+  model's tokenizer (checked at startup), and the same change in the Mac's MLX training code.
