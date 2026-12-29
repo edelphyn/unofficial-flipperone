@@ -214,10 +214,8 @@ Generally, it is recommended to always handle errors here and there. **Never** c
 Always return errors safely, and handle pointers carefully. Do not leave dangling `NULL` pointers. Avoid buffer overflows and illegal memory access as well in C.
 Rust automatically handles everything at compile-time.
 
-[Short guide to error handling in C](https://www.geeksforgeeks.org/c/error-handling-in-c/)
-
-[Short guide to error handling in Rust](https://www.howtocodeit.com/guides/the-definitive-guide-to-rust-error-handling)
-
+[Short guide to error handling in C](https://www.geeksforgeeks.org/c/error-handling-in-c/),
+[Short guide to error handling in Rust](https://www.howtocodeit.com/guides/the-definitive-guide-to-rust-error-handling),
 [Short guide to error handling in Nim](https://status-im.github.io/nim-style-guide/errors.html)
 
 
@@ -225,10 +223,8 @@ Rust automatically handles everything at compile-time.
 
 Here are some learning resources aimed at teaching how to code Rust, Nim and C:
 
-[Rust](https://rusttutorial.org)
-
-[Nim](https://nim-lang.org/docs/tut1.html)
-
+[Rust](https://rusttutorial.org),
+[Nim](https://nim-lang.org/docs/tut1.html),
 [C](https://www.geeksforgeeks.org/c/c-programming-language/)
 
 
