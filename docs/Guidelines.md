@@ -1,15 +1,15 @@
-# Guidelines
+# Guidelines (v0.4)
 
 
 Before contributing to this project, be sure to take a look at the following guidelines. They help improve and structure our project neatly.
 
 Index:
 
-1. AI
-2. Repo Structure
-3. Workflow
-4. Documentation
-5. Development
+1. [AI](#ai)
+2. [Repo Structure](#repo)
+3. [Workflow](#workflow)
+4. [Documentation](#documentation)
+5. [Development](#development)
 
 VVVVVVVVVVVVV
 
@@ -158,9 +158,11 @@ When developing your software, make sure you account for the following:
 
 #### Language
 
-Noting the content mentioned above, we will be primarily using the C programming language and BASH scripting for almost everything. Exceptions include cases where it is almost impossible to use C or there would be a higher benefit in using a different language.
+Noting the content mentioned above, we will be primarily using Rust, Nim, C and BASH scripting for almost everything. Exceptions include cases where it is almost impossible to use Rust/Nim/C or there would be a higher benefit in using a different language.
 
-Why? C is fast, light, provides direct memory management, which is perfect and crucial for a device like the Flipper One.
+Why? Rust is fast, safe and modern, which is perfect and crucial for a device like the Flipper One.
+Why Nim? Nim is based on C, and is practically as fast, however it has a faster and more forgiving learning curve, as well as handling memory automatically.
+What about C? C can still be used, but only in scenarios where it is really needed, and a library crucically depends on it.
 
 
 #### Licensing
@@ -169,7 +171,7 @@ Before starting to write any piece of source code, be sure to include this at th
 
 ```
     <one line to give the program's name and a brief idea of what it does.>
-    Copyright (C)  2026-2027  Ethereal Delphyn Development
+    Copyright (C)  2027  Ethereal Delphyn Development
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -194,24 +196,36 @@ Each program should be formatted properly for easy readability and comprehension
 
 Here are some rules of thumb:
 
-- Use standard C naming conventions — look them up if you need to;
+- Use standard Rust/Nim/C naming conventions — look them up if you need to;
 - Leave comments inside your code, explaining what does what;
 - Use macros such as #define for easier variable editing;
 - Name your variables, functions, structures, and whatever you make clearly — it's easier to troubleshoot later on;
 - Do not leave code that is commented out and not needed;
-- Indent and use spaces properly — do not clutter everything into one place.
+- Indent and use spaces properly — do not clutter everything into one place. Run `cargo fmt` at the end if you are using Rust.
 
 If you would like to learn how proper formatting is done in C, I **strongly** recommend you check out [this website](https://users.ece.cmu.edu/~eno/coding/CCodingStandard.html).
 
 
 ### Error Handling
 
-A stable and safe program is one that handles errors and illegal memory access gracefully. 
+A stable and safe program is one that handles errors and illegal memory access gracefully. Although Rust solves that by checking memory at compile-time, unfortunately, C does not do that. 
 
 Generally, it is recommended to always handle errors here and there. **Never** cut corners whenever it comes to errors! 
-Always return errors safely, and handle pointers carefully. Do not leave dangling `NULL` pointers. Avoid buffer overflows and illegal memory access as well.
+Always return errors safely, and handle pointers carefully. Do not leave dangling `NULL` pointers. Avoid buffer overflows and illegal memory access as well in C.
+Rust automatically handles everything at compile-time.
 
-[Short guide to error handling in C](https://www.geeksforgeeks.org/c/error-handling-in-c/).
+[Short guide to error handling in C](https://www.geeksforgeeks.org/c/error-handling-in-c/),
+[Short guide to error handling in Rust](https://www.howtocodeit.com/guides/the-definitive-guide-to-rust-error-handling),
+[Short guide to error handling in Nim](https://status-im.github.io/nim-style-guide/errors.html).
+
+
+### Learning Resources
+
+Here are some learning resources aimed at teaching how to code Rust, Nim and C:
+
+[Rust](https://rusttutorial.org),
+[Nim](https://nim-lang.org/docs/tut1.html),
+[C](https://www.geeksforgeeks.org/c/c-programming-language/).
 
 
 ---
