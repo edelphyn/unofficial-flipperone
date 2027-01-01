@@ -171,7 +171,7 @@ Before starting to write any piece of source code, be sure to include this at th
 
 ```
     <one line to give the program's name and a brief idea of what it does.>
-    Copyright (C)  2026-2027  Ethereal Delphyn Development
+    Copyright (C)  2027  Ethereal Delphyn Development
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
